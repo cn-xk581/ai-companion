@@ -181,6 +181,7 @@ async def persist_node(state: dict, ctx: GraphContext) -> dict:
                 mood=new_mood,
                 character_id=existing.character_id if existing else None,
                 character_version_id=existing.character_version_id if existing else None,
+                preset_id=existing.preset_id if existing else None,
             )
         )
         if getattr(ctx, "memory", None) is not None and getattr(ctx, "relations", None) is not None:

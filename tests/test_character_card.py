@@ -387,6 +387,11 @@ def test_voice_config_and_speech_cache():
         )
         assert bad.status_code == 400
 
+        # 测试不调用真实 TTS：强制 mock provider
+        from app.tts.provider import MockTTSProvider
+
+        app.state.voice_service.provider = MockTTSProvider()
+
         first = client.post(
             "/api/v1/speech", json={"text": "你好，我是小柔。", "character_id": cid}, headers=headers
         )
@@ -447,3 +452,30 @@ def test_one_session_per_character_and_preset():
         assert len([m for m in history if m["role"] == "assistant"]) == 1
         listed = client.get("/api/v1/sessions", headers=headers).json()["sessions"]
         assert len([s for s in listed if s.get("preset_id") == "xiaorou"]) == 1
+
+def test_preset_id_survives_chat_and_reuses_session():
+    with _client() as client:
+        body = _register(client)
+        headers = _headers(body["access_token"])
+        created = client.post(
+            "/api/v1/sessions",
+            json={"preset_id": "susu", "greeting": "（开场白）"},
+            headers=headers,
+        ).json()
+        sid = created["session_id"]
+
+        client.post(
+            "/api/v1/chat",
+            json={"session_id": sid, "user_input": "你好，今天有点累"},
+            headers=headers,
+        )
+        listed = client.get("/api/v1/sessions", headers=headers).json()["sessions"]
+        row = next(s for s in listed if s["session_id"] == sid)
+        assert row["preset_id"] == "susu"
+
+        again = client.post(
+            "/api/v1/sessions",
+            json={"preset_id": "susu", "greeting": "（开场白）"},
+            headers=headers,
+        ).json()
+        assert again["session_id"] == sid

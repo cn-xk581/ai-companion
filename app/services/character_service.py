@@ -182,7 +182,16 @@ class CharacterService:
 
     async def create_session(self, user_id: int, character_id: int) -> dict[str, Any]:
         # 一个用户 × 一个角色只保留一段对话；已存在就返回旧会话
-        for existing in await self.ctx.repo.list_sessions_by_user(user_id):
+        candidates = [
+            s
+            for s in await self.ctx.repo.list_sessions_by_user(user_id)
+            if s.character_id == character_id
+        ]
+        candidates.sort(
+            key=lambda s: (s.score, s.updated_at.timestamp() if s.updated_at else 0.0),
+            reverse=True,
+        )
+        for existing in candidates:
             if existing.character_id == character_id:
                 return {
                     "session_id": existing.session_id,
