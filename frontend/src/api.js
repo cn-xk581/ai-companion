@@ -163,6 +163,15 @@ export const api = {
   createCharacterVersion: (id, body) =>
     request(`/characters/${id}/versions`, { method: 'POST', body }),
   createCharacterSession: (id) => request(`/characters/${id}/sessions`, { method: 'POST' }),
+  startPreset: (preset) =>
+    request(`/presets/${encodeURIComponent(preset.id)}/sessions`, {
+      method: 'POST',
+      body: {
+        persona: preset.persona,
+        greeting: preset.greeting || '',
+        voice_id: preset.persona?.voice_id || '',
+      },
+    }),
   getCharacterVoice: (id) => request(`/characters/${id}/voice`),
   updateCharacterVoice: (id, body) =>
     request(`/characters/${id}/voice`, { method: 'PUT', body }),

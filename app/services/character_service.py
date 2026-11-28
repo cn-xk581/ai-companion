@@ -113,10 +113,93 @@ class CharacterService:
             pass
         return await self.store.get(char.id) or char
 
+    async def ensure_preset(
+        self,
+        user_id: int,
+        preset_id: str,
+        persona: dict[str, Any],
+        greeting: str,
+        voice_id: str = "",
+    ) -> CharacterRecord:
+        existing = await self.store.get_by_preset(user_id, preset_id)
+        if existing is not None:
+            return existing
+        name = str(persona.get("name") or "预设角色")[:64]
+        description = str(persona.get("description") or persona.get("background") or "")
+        char = await self.store.create_character(
+            creator_id=user_id,
+            name=name,
+            nickname=str(persona.get("nickname") or "")[:64],
+            summary=(" ".join(description.split())[:180]),
+            cover_url="",
+            tags=list(persona.get("tags") or []),
+            visibility=VIS_PRIVATE,
+            status=STATUS_ONLINE,
+            card_spec="preset",
+            card_spec_version="1.0",
+            import_source="preset",
+            preset_id=preset_id,
+        )
+        version = await self.store.add_version(
+            character_id=char.id,
+            persona={**persona, "voice_id": voice_id} if voice_id else persona,
+            greeting=greeting,
+            raw_card={"name": name, "first_mes": greeting},
+            change_note="预设角色",
+            audit_status=2,
+            created_by=user_id,
+        )
+        await self.store.set_current_version(char.id, version.id)
+        return char
+
+    async def start_preset_session(
+        self,
+        user_id: int,
+        preset_id: str,
+        persona: dict[str, Any],
+        greeting: str,
+        voice_id: str = "",
+    ) -> dict[str, Any]:
+        char = await self.ensure_preset(user_id, preset_id, persona, greeting, voice_id)
+        version = await self.store.get_current_version(char.id)
+        if version is None:
+            raise LookupError("预设角色没有可用版本")
+        candidates = [
+            s
+            for s in await self.ctx.repo.list_sessions_by_user(user_id)
+            if s.preset_id == preset_id or s.character_id == char.id
+        ]
+        if candidates:
+            record = max(
+                candidates,
+                key=lambda s: (s.score, s.updated_at.timestamp() if s.updated_at else 0.0),
+            )
+            if not record.character_id or not record.preset_id:
+                record.character_id = char.id
+                record.character_version_id = version.id
+                record.preset_id = preset_id
+                await self.ctx.repo.save_session(record)
+            return {
+                "session_id": record.session_id,
+                "character_id": char.id,
+                "character_version_id": version.id,
+                "name": char.name,
+                "greeting": "",
+                "reused": True,
+            }
+        result = await self.create_session(user_id, char.id)
+        record = await self.ctx.repo.get_session(result["session_id"])
+        if record is not None:
+            record.preset_id = preset_id
+            await self.ctx.repo.save_session(record)
+        return result
+
     # ---------------- 查询 ----------------
 
     async def list_mine(self, user_id: int) -> list[CharacterRecord]:
-        return await self.store.list_by_creator(user_id)
+        rows = await self.store.list_by_creator(user_id)
+        # 预设角色是内部影子记录，不出现在「我的角色」
+        return [c for c in rows if c.import_source != "preset"]
 
     async def search(self, user_id: int, query: str, limit: int = 20) -> list[dict[str, Any]]:
         rows = await self.store.search(query, limit=min(max(limit, 1), 50))

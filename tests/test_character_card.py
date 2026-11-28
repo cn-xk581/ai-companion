@@ -479,3 +479,30 @@ def test_preset_id_survives_chat_and_reuses_session():
             headers=headers,
         ).json()
         assert again["session_id"] == sid
+
+def test_preset_session_binds_character_and_has_memory():
+    with _client() as client:
+        body = _register(client)
+        headers = _headers(body["access_token"])
+        preset = {
+            "persona": {"name": "小柔", "age": 22, "personality": "温柔", "voice_id": "female-tianmei"},
+            "greeting": "（开场白）",
+            "voice_id": "female-tianmei",
+        }
+        first = client.post("/api/v1/presets/xiaorou/sessions", json=preset, headers=headers)
+        assert first.status_code == 200, first.text
+        sid = first.json()["session_id"]
+        assert first.json()["character_id"] > 0
+
+        detail = client.get(f"/api/v1/sessions/{sid}", headers=headers).json()
+        assert detail["character"]["character_id"] == first.json()["character_id"]
+
+        memory = client.get(f"/api/v1/sessions/{sid}/memory", headers=headers)
+        assert memory.status_code == 200, memory.text
+
+        again = client.post("/api/v1/presets/xiaorou/sessions", json=preset, headers=headers).json()
+        assert again["session_id"] == sid
+        assert again["reused"] is True
+
+        mine = client.get("/api/v1/characters/mine", headers=headers).json()["characters"]
+        assert not any(c["character_id"] == first.json()["character_id"] for c in mine)

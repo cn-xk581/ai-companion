@@ -91,19 +91,9 @@ async function startCharacter(preset) {
   creating.value = preset.id
   error.value = ''
   try {
-    const existing = sessions.value.find((s) => s.preset_id === preset.id)
-    if (existing) {
-      await openSession(existing.session_id)
-      view.value = 'chat'
-      return
-    }
-    const created = await api.createSession(null, preset.greeting || '', preset.id)
-    await api.updatePersona(created.session_id, preset.persona)
-    detail.value = await api.getSession(created.session_id)
-    activeId.value = created.session_id
-    view.value = 'chat'
-    chatKey.value += 1
+    const created = await api.startPreset(preset)
     await refreshSessions()
+    await openSession(created.session_id)
   } catch (e) {
     error.value = e.message || '创建角色失败'
   } finally {

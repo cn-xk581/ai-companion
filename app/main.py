@@ -27,6 +27,7 @@ from app.api.users import router as users_router
 from app.api.characters import router as characters_router
 from app.api.memory import router as memory_router
 from app.api.voice import router as voice_router
+from app.api.presets import router as presets_router
 from app.auth.routes import router as auth_router
 from app.services.character_service import CharacterService
 from app.services.memory_service import MemoryService
@@ -242,6 +243,7 @@ app.include_router(users_router)
 app.include_router(characters_router)
 app.include_router(memory_router)
 app.include_router(voice_router)
+app.include_router(presets_router)
 
 # 前端构建产物（frontend/dist）：存在就直接托管，方便「单机单进程」部署；
 # 不存在时 GET / 返回接口索引（开发阶段常用 vite dev，不需要它）。

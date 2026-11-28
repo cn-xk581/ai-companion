@@ -54,6 +54,7 @@ class CharacterRecord:
     card_spec: str = ""
     card_spec_version: str = ""
     import_source: str = ""
+    preset_id: str | None = None
     chat_cnt: int = 0
     user_cnt: int = 0
     created_at: datetime | None = None
@@ -106,6 +107,9 @@ class CharacterStore(ABC):
 
     @abstractmethod
     async def list_by_creator(self, creator_id: int, limit: int = 100) -> list[CharacterRecord]: ...
+
+    @abstractmethod
+    async def get_by_preset(self, creator_id: int, preset_id: str) -> CharacterRecord | None: ...
 
     @abstractmethod
     async def search(self, query: str, limit: int = 20) -> list[CharacterRecord]: ...
@@ -178,6 +182,7 @@ class InMemoryCharacterStore(CharacterStore):
             card_spec=fields.get("card_spec") or "",
             card_spec_version=fields.get("card_spec_version") or "",
             import_source=fields.get("import_source") or "",
+            preset_id=fields.get("preset_id"),
             created_at=now,
             updated_at=now,
         )
@@ -191,6 +196,12 @@ class InMemoryCharacterStore(CharacterStore):
         rows = [c for c in self._chars.values() if c.creator_id == int(creator_id)]
         rows.sort(key=lambda c: c.created_at or datetime.now(timezone.utc), reverse=True)
         return rows[:limit]
+
+    async def get_by_preset(self, creator_id: int, preset_id: str) -> CharacterRecord | None:
+        for char in self._chars.values():
+            if char.creator_id == int(creator_id) and char.preset_id == preset_id:
+                return char
+        return None
 
     async def search(self, query: str, limit: int = 20) -> list[CharacterRecord]:
         q = (query or "").strip().lower()
@@ -324,6 +335,7 @@ class CharacterRow(Base):
     card_spec: Mapped[str] = mapped_column(String(32), default="")
     card_spec_version: Mapped[str] = mapped_column(String(16), default="")
     import_source: Mapped[str] = mapped_column(String(16), default="")
+    preset_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     chat_cnt: Mapped[int] = mapped_column(BigInteger, default=0)
     user_cnt: Mapped[int] = mapped_column(BigInteger, default=0)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -437,6 +449,7 @@ class PostgresCharacterStore(CharacterStore):
                 card_spec=(fields.get("card_spec") or "")[:32],
                 card_spec_version=(fields.get("card_spec_version") or "")[:16],
                 import_source=(fields.get("import_source") or "")[:16],
+                preset_id=(fields.get("preset_id") or None),
                 created_at=now,
                 updated_at=now,
             )
@@ -465,6 +478,19 @@ class PostgresCharacterStore(CharacterStore):
                 )
             ).scalars().all()
         return [_char(r) for r in rows]
+
+    async def get_by_preset(self, creator_id: int, preset_id: str) -> CharacterRecord | None:
+        async with self._factory() as session:
+            row = (
+                await session.execute(
+                    select(CharacterRow).where(
+                        CharacterRow.creator_id == int(creator_id),
+                        CharacterRow.preset_id == preset_id,
+                        CharacterRow.deleted_at.is_(None),
+                    )
+                )
+            ).scalar_one_or_none()
+        return _char(row) if row else None
 
     async def search(self, query: str, limit: int = 20) -> list[CharacterRecord]:
         q = (query or "").strip()
@@ -746,6 +772,7 @@ def _char(row: CharacterRow) -> CharacterRecord:
         card_spec=row.card_spec or "",
         card_spec_version=row.card_spec_version or "",
         import_source=row.import_source or "",
+        preset_id=row.preset_id or None,
         chat_cnt=int(row.chat_cnt or 0),
         user_cnt=int(row.user_cnt or 0),
         created_at=row.created_at,
