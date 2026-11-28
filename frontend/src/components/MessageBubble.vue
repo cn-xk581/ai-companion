@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { api } from '../api'
+import { onSpeechStop, playSpeech, stopSpeech } from '../speech'
 
 const props = defineProps({
   role: { type: String, required: true },
@@ -10,6 +11,7 @@ const props = defineProps({
   avatar: { type: String, default: '' },
   characterId: { type: Number, default: 0 },
   voiceId: { type: String, default: '' },
+  sessionId: { type: String, default: '' },
   autoSpeak: { type: Boolean, default: false },
 })
 
@@ -17,7 +19,7 @@ const isMe = computed(() => props.role === 'user')
 const loading = ref(false)
 const speaking = ref(false)
 const speechError = ref('')
-let audio = null
+let offStop = null
 
 async function speak() {
   if (loading.value || !props.content.trim()) return
@@ -27,13 +29,11 @@ async function speak() {
     const res = await api.synthesizeSpeech({
       text: props.content,
       characterId: props.characterId || null,
+      sessionId: props.sessionId || null,
       voiceId: props.voiceId || null,
     })
-    audio = new Audio(res.url)
-    audio.onended = () => { speaking.value = false }
-    audio.onerror = () => { speaking.value = false }
+    playSpeech(res.url, () => { speaking.value = false })
     speaking.value = true
-    await audio.play().catch(() => { speaking.value = false })
   } catch (e) {
     speaking.value = false
     speechError.value = e.message || '语音合成失败'
@@ -43,9 +43,14 @@ async function speak() {
 }
 
 onMounted(() => {
+  offStop = onSpeechStop(() => { speaking.value = false })
   if (props.autoSpeak && !isMe.value) setTimeout(speak, 400)
 })
-onUnmounted(() => { if (audio) audio.pause() })
+onUnmounted(() => {
+  if (offStop) offStop()
+  stopSpeech()
+  speaking.value = false
+})
 const time = computed(() => {
   if (!props.timestamp) return ''
   const d = new Date(props.timestamp)
@@ -70,7 +75,7 @@ const time = computed(() => {
           v-if="!isMe && content"
           class="speak"
           type="button"
-          :disabled="loading"
+          :disabled="loading || speaking"
           :aria-label="speaking ? '正在播放' : '转成语音'"
           @click="speak"
         >

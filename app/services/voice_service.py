@@ -22,6 +22,10 @@ AVAILABLE_VOICES = [
 DEFAULT_PARAMS = {"speed": 1.0, "vol": 1.0, "pitch": 0, "emotion": ""}
 
 
+class SpeechBusyError(RuntimeError):
+    """同一段语音正在合成，拒绝重复请求。"""
+
+
 class VoiceService:
     def __init__(self, ctx, store: VoiceStore, provider: TTSProvider | None, storage, character_service) -> None:
         self.ctx = ctx
@@ -66,6 +70,8 @@ class VoiceService:
         self,
         *,
         text: str,
+        user_id: int,
+        session_id: str = "",
         character_id: int = 0,
         voice_id: str | None = None,
         params: dict[str, Any] | None = None,
@@ -107,12 +113,19 @@ class VoiceService:
         if cached is not None:
             return {"url": cached.audio_url, "cached": True, "duration_ms": cached.duration_ms}
 
-        audio = await self.provider.synthesize(clean, VoiceConfig(
-            provider=record.provider,
-            model=record.model,
-            base_voice_id=record.base_voice_id,
-            params=record.params,
-        ))
+        lock_key = f"tts:inflight:{user_id}:{session_id}:{cache_key}"
+        acquired = await self.ctx.cache.set_nx(lock_key, "1", ttl=45)
+        if not acquired:
+            raise SpeechBusyError("这段语音正在生成，请稍候")
+        try:
+            audio = await self.provider.synthesize(clean, VoiceConfig(
+                provider=record.provider,
+                model=record.model,
+                base_voice_id=record.base_voice_id,
+                params=record.params,
+            ))
+        finally:
+            await self.ctx.cache.delete(lock_key)
         namespace = f"voices/{character_id or 'preset'}"
         url = await self.storage.put(f"{namespace}/{cache_key}.mp3", audio, "audio/mpeg")
         await self.store.save_cache(
@@ -126,4 +139,4 @@ class VoiceService:
         return {"url": url, "cached": False, "duration_ms": 0}
 
 
-__all__ = ["VoiceService", "AVAILABLE_VOICES", "DEFAULT_PARAMS"]
+__all__ = ["VoiceService", "AVAILABLE_VOICES", "DEFAULT_PARAMS", "SpeechBusyError"]

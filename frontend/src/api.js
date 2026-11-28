@@ -168,10 +168,15 @@ export const api = {
     request(`/characters/${id}/voice`, { method: 'PUT', body }),
   previewCharacterVoice: (id, text = '你好，我是你的陪伴角色。') =>
     request(`/characters/${id}/voice/preview`, { method: 'POST', body: { text } }),
-  synthesizeSpeech: ({ text, characterId = null, voiceId = null }) =>
+  synthesizeSpeech: ({ text, characterId = null, sessionId = null, voiceId = null }) =>
     request('/speech', {
       method: 'POST',
-      body: { text, character_id: characterId || null, voice_id: voiceId || null },
+      body: {
+        text,
+        character_id: characterId || null,
+        session_id: sessionId || null,
+        voice_id: voiceId || null,
+      },
     }),
   syncSessionCharacter: (sessionId) =>
     request(`/sessions/${encodeURIComponent(sessionId)}/sync-character`, { method: 'POST' }),

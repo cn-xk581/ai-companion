@@ -270,6 +270,7 @@ onUnmounted(() => {
             :name="name"
             :avatar="avatar"
             :character-id="characterId"
+            :session-id="sessionId"
             :voice-id="voiceId"
             :auto-speak="autoGreeting && i === 0"
           />

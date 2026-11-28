@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field
 
 from app.auth.deps import AuthUser, get_current_user
 from app.tts.provider import TTSUnavailable
-from app.services.voice_service import AVAILABLE_VOICES
+from app.services.voice_service import AVAILABLE_VOICES, SpeechBusyError
 
 router = APIRouter(prefix="/api/v1", tags=["voice"])
 
@@ -23,6 +23,7 @@ class PreviewRequest(BaseModel):
 class SpeechRequest(BaseModel):
     text: str = Field(min_length=1, max_length=300)
     character_id: int | None = None
+    session_id: str | None = Field(default=None, max_length=64)
     voice_id: str | None = Field(default=None, max_length=64)
 
 
@@ -96,9 +97,13 @@ async def preview_voice(
     service = _service(request)
     await service.characters.require_owned(user.user_id, character_id)
     try:
-        return await service.synthesize(text=body.text, character_id=character_id)
+        return await service.synthesize(
+            text=body.text, user_id=user.user_id, character_id=character_id
+        )
     except TTSUnavailable as exc:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
+    except SpeechBusyError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail=str(exc))
     except ValueError as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc))
 
@@ -113,10 +118,14 @@ async def synthesize(
     try:
         return await service.synthesize(
             text=body.text,
+            user_id=user.user_id,
+            session_id=body.session_id or "",
             character_id=body.character_id or 0,
             voice_id=body.voice_id,
         )
     except TTSUnavailable as exc:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
+    except SpeechBusyError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail=str(exc))
     except ValueError as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc))
