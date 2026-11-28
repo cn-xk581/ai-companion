@@ -17,6 +17,8 @@ os.environ.setdefault("VECTOR_STORE_BACKEND", "memory")
 os.environ.setdefault("EMBEDDING_BACKEND", "hash")
 os.environ.setdefault("MCP_STATE_DIR", tempfile.mkdtemp(prefix="mp-char-mcp-"))
 os.environ.setdefault("MEDIA_DIR", tempfile.mkdtemp(prefix="mp-char-media-"))
+os.environ.setdefault("TTS_ENABLED", "true")
+os.environ.setdefault("TTS_PROVIDER", "mock")
 
 from fastapi.testclient import TestClient  # noqa: E402
 
@@ -352,3 +354,56 @@ def test_clearing_conversation_keeps_affinity_but_full_reset_clears_it():
         assert cleared.status_code == 200
         reset = client.get(f"/api/v1/sessions/{sid}", headers=headers).json()
         assert reset["score"] == 0.0
+
+
+def test_voice_config_and_speech_cache():
+    with _client() as client:
+        body = _register(client)
+        headers = _headers(body["access_token"])
+        imported = client.post(
+            "/api/v1/characters/import",
+            files={"file": ("card.json", FIXTURE.read_bytes(), "application/json")},
+            headers=headers,
+        )
+        cid = imported.json()["character"]["character_id"]
+
+        voice = client.get(f"/api/v1/characters/{cid}/voice", headers=headers)
+        assert voice.status_code == 200, voice.text
+        assert voice.json()["base_voice_id"] == "female-shaonv"
+        assert len(voice.json()["available"]) == 5
+
+        updated = client.put(
+            f"/api/v1/characters/{cid}/voice",
+            json={"base_voice_id": "female-yujie"},
+            headers=headers,
+        )
+        assert updated.status_code == 200, updated.text
+        assert updated.json()["base_voice_id"] == "female-yujie"
+
+        bad = client.put(
+            f"/api/v1/characters/{cid}/voice",
+            json={"base_voice_id": "not-a-voice"},
+            headers=headers,
+        )
+        assert bad.status_code == 400
+
+        first = client.post(
+            "/api/v1/speech", json={"text": "你好，我是小柔。", "character_id": cid}, headers=headers
+        )
+        assert first.status_code == 200, first.text
+        assert first.json()["url"].startswith("/media/voices/")
+        assert first.json()["cached"] is False
+
+        second = client.post(
+            "/api/v1/speech", json={"text": "你好，我是小柔。", "character_id": cid}, headers=headers
+        )
+        assert second.json()["cached"] is True
+        assert second.json()["url"] == first.json()["url"]
+
+        other = _register(client)
+        denied = client.put(
+            f"/api/v1/characters/{cid}/voice",
+            json={"base_voice_id": "female-yujie"},
+            headers=_headers(other["access_token"]),
+        )
+        assert denied.status_code == 403

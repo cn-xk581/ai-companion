@@ -33,6 +33,9 @@ const visibleMessages = computed(() => messages.value.filter((m) => m.role === '
 const stage = computed(() => props.detail?.stage || 'stranger')
 const mood = computed(() => props.detail?.mood?.current_mood || 'neutral')
 const score = computed(() => Math.round(props.detail?.score || 0))
+const characterId = computed(() => Number(props.detail?.character?.character_id || 0))
+const voiceId = computed(() => props.detail?.persona?.voice_id || '')
+const autoGreeting = ref(false)
 
 async function loadHistory() {
   loading.value = true
@@ -46,6 +49,7 @@ async function loadHistory() {
       content: m.content || '',
       timestamp: m.timestamp || '',
     }))
+    autoGreeting.value = messages.value.length === 1 && messages.value[0]?.role === 'assistant'
     await scrollToBottom()
   } catch (e) {
     error.value = e.message || '读取历史失败'
@@ -265,6 +269,9 @@ onUnmounted(() => {
             :timestamp="m.timestamp"
             :name="name"
             :avatar="avatar"
+            :character-id="characterId"
+            :voice-id="voiceId"
+            :auto-speak="autoGreeting && i === 0"
           />
           <button v-if="m.failed" class="retry" @click="retry(m)">重新发送</button>
         </template>

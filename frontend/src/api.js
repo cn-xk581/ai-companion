@@ -163,6 +163,16 @@ export const api = {
   createCharacterVersion: (id, body) =>
     request(`/characters/${id}/versions`, { method: 'POST', body }),
   createCharacterSession: (id) => request(`/characters/${id}/sessions`, { method: 'POST' }),
+  getCharacterVoice: (id) => request(`/characters/${id}/voice`),
+  updateCharacterVoice: (id, body) =>
+    request(`/characters/${id}/voice`, { method: 'PUT', body }),
+  previewCharacterVoice: (id, text = '你好，我是你的陪伴角色。') =>
+    request(`/characters/${id}/voice/preview`, { method: 'POST', body: { text } }),
+  synthesizeSpeech: ({ text, characterId = null, voiceId = null }) =>
+    request('/speech', {
+      method: 'POST',
+      body: { text, character_id: characterId || null, voice_id: voiceId || null },
+    }),
   syncSessionCharacter: (sessionId) =>
     request(`/sessions/${encodeURIComponent(sessionId)}/sync-character`, { method: 'POST' }),
 

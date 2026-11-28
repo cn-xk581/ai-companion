@@ -11,6 +11,10 @@ const loading = ref(true)
 const saving = ref(false)
 const error = ref('')
 const changeNote = ref('')
+const voice = ref({ base_voice_id: '', params: {} })
+const voices = ref([])
+const voiceMsg = ref('')
+const voiceBusy = ref(false)
 const form = ref({
   name: '',
   nickname: '',
@@ -29,6 +33,13 @@ async function load() {
   try {
     const detail = await api.getCharacter(props.characterId)
     const persona = detail.version?.persona || {}
+    try {
+      const v = await api.getCharacterVoice(props.characterId)
+      voice.value = { base_voice_id: v.base_voice_id, params: v.params || {} }
+      voices.value = v.available || []
+    } catch {
+      /* 音色读取失败不影响编辑 */
+    }
     form.value = {
       name: persona.name || detail.character.name || '',
       nickname: persona.nickname || detail.character.nickname || '',
@@ -44,6 +55,37 @@ async function load() {
     error.value = e.message || '读取角色失败'
   } finally {
     loading.value = false
+  }
+}
+
+async function saveVoice() {
+  voiceBusy.value = true
+  voiceMsg.value = ''
+  try {
+    await api.updateCharacterVoice(props.characterId, {
+      base_voice_id: voice.value.base_voice_id,
+      params: voice.value.params,
+    })
+    voiceMsg.value = '音色已保存，下一条回复生效'
+  } catch (e) {
+    voiceMsg.value = e.message || '保存失败'
+  } finally {
+    voiceBusy.value = false
+  }
+}
+
+async function previewVoice() {
+  voiceBusy.value = true
+  voiceMsg.value = ''
+  try {
+    const res = await api.previewCharacterVoice(props.characterId)
+    const audio = new Audio(res.url)
+    await audio.play().catch(() => {})
+    voiceMsg.value = res.cached ? '试听（缓存）' : '试听已生成'
+  } catch (e) {
+    voiceMsg.value = e.message || '试听失败'
+  } finally {
+    voiceBusy.value = false
   }
 }
 
@@ -99,6 +141,26 @@ onMounted(load)
       <p v-if="loading" class="hint">读取中…</p>
 
       <div v-else class="editor__body">
+        <div class="voice-box">
+          <label class="field">
+            <span>基础音色（MiniMax）</span>
+            <select v-model="voice.base_voice_id" class="field">
+              <option v-for="v in voices" :key="v.id" :value="v.id">
+                {{ v.name }}（{{ v.id }}）
+              </option>
+            </select>
+          </label>
+          <div class="voice-actions">
+            <button class="btn btn--quiet btn--sm" :disabled="voiceBusy" @click="saveVoice">
+              保存音色
+            </button>
+            <button class="btn btn--quiet btn--sm" :disabled="voiceBusy" @click="previewVoice">
+              试听
+            </button>
+            <span v-if="voiceMsg" class="voice-msg">{{ voiceMsg }}</span>
+          </div>
+        </div>
+
         <div class="row">
           <label class="field">
             <span>名字</span>
@@ -194,6 +256,18 @@ onMounted(load)
   padding-right: 4px;
 }
 .row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.voice-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: var(--r-tight);
+  background: var(--panel-2);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.voice-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.voice-msg { font-size: var(--step--1); color: var(--text-3); }
+select.field { height: 32px; }
 .field { display: flex; flex-direction: column; gap: 4px; }
 .field > span { font-size: var(--step--1); color: var(--text-3); }
 .field input,

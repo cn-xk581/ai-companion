@@ -135,6 +135,17 @@ class Settings(BaseSettings):
     memory_episodes_max: int = 3
     affinity_decay_per_day: int = 1
     memory_compress_llm: bool = True
+
+    # ---- TTS（MiniMax via 阿里云百炼）----
+    tts_enabled: bool = True
+    tts_provider: str = "dashscope_minimax"
+    tts_base_url: str = ""
+    tts_api_key: str = ""
+    tts_model: str = "MiniMax/speech-02-hd"
+    tts_default_voice: str = "female-shaonv"
+    tts_max_chars: int = 300
+    tts_timeout_sec: int = 30
+    tts_rate_limit_per_min: int = 30
     s3_endpoint: str = ""
     s3_bucket: str = ""
     s3_region: str = ""

@@ -26,12 +26,16 @@ from app.api.routes import router, service_info
 from app.api.users import router as users_router
 from app.api.characters import router as characters_router
 from app.api.memory import router as memory_router
+from app.api.voice import router as voice_router
 from app.auth.routes import router as auth_router
 from app.services.character_service import CharacterService
 from app.services.memory_service import MemoryService
 from app.storage.character_store import create_character_store
 from app.storage.object_store import create_storage
 from app.storage.relation_store import create_relation_store
+from app.storage.voice_store import create_voice_store
+from app.services.voice_service import VoiceService
+from app.tts.provider import create_tts_provider
 from app.config import Settings, get_settings
 from app.core.checkpointing import open_checkpointer
 from app.core.retry import policy_from_settings
@@ -165,6 +169,14 @@ async def lifespan(app: FastAPI):
         app.state.character_service = CharacterService(
             ctx, app.state.characters, app.state.storage, app.state.chat
         )
+        app.state.voices = create_voice_store(repo)
+        app.state.voice_service = VoiceService(
+            ctx,
+            app.state.voices,
+            create_tts_provider(settings),
+            app.state.storage,
+            app.state.character_service,
+        )
 
         app.state.relations = create_relation_store(repo)
         app.state.memory = MemoryService(ctx, app.state.relations)
@@ -229,6 +241,7 @@ app.include_router(auth_router)
 app.include_router(users_router)
 app.include_router(characters_router)
 app.include_router(memory_router)
+app.include_router(voice_router)
 
 # 前端构建产物（frontend/dist）：存在就直接托管，方便「单机单进程」部署；
 # 不存在时 GET / 返回接口索引（开发阶段常用 vite dev，不需要它）。

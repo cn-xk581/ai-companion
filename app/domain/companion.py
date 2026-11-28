@@ -78,6 +78,7 @@ class Persona(BaseModel):
     name: str = Field(default="小柔", min_length=1, max_length=12)
     age: int | None = Field(default=22, ge=18, le=99)
     avatar: str | None = None
+    voice_id: str = Field(default="", max_length=64)
     personality: str = Field(default="温柔、有点小傲娇，会在乎对方但嘴硬，偶尔撒娇", max_length=300)
     speaking_style: str = Field(
         default="口语化、带点俏皮，喜欢用语气词（哼、嘛、呀），生气时话变少", max_length=300

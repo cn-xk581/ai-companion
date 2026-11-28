@@ -76,6 +76,7 @@
 | 多会话 | 同一角色可开多段关系，互不串味 | `sessions` + `session_summaries` |
 | 三层记忆 | 事实 / 共同经历 / 会话摘要，冲突软覆盖、时间衰减、LLM 压缩 | `memory_service` + `relation_*` |
 | 关系状态 | 好感 / 阶段 / 情绪 / 专属称呼，按用户×角色隔离 | `user_character_relations` |
+| 音色与语音 | 每个角色绑定基础音色 + 固定参数；开场白自动朗读，后续回复可手动转语音（缓存复用） | `character_voices` / `speech_cache` + `VoiceService` |
 | 会话执行 | 7 节点图、按轮 checkpoint、人工复核中断恢复 | `graph/` + `checkpointing` |
 | 能力编排 | Skill 管业务规则，MCP 管外部资源，Agent 白名单隔离 | `skills/` + `mcp/` + `agents/` |
 | 安全风控 | 注入拦截、阶段越界、自伤转人工、违法拒绝 | `safety.guard` + `human_gate` |
@@ -371,6 +372,9 @@ cd frontend && npm install && npm run dev     # http://127.0.0.1:5173（/api 代
 | GET | `/api/v1/characters/{id}/export.json` | 导出 JSON 卡（仅创作者） |
 | GET | `/api/v1/characters/{id}/export.png` | 导出 PNG 卡（内嵌 ccv3/chara） |
 | POST | `/api/v1/characters/{id}/sessions` | 用该角色当前版本开一段会话（锁定版本） |
+| GET/PUT | `/api/v1/characters/{id}/voice` | 读取/修改角色的基础音色 |
+| POST | `/api/v1/characters/{id}/voice/preview` | 试听（仅创作者） |
+| POST | `/api/v1/speech` | 文本转语音（mp3，按文本+音色缓存） |
 | POST | `/api/v1/sessions/{id}/sync-character` | 显式把会话同步到角色最新版本 |
 | GET | `/api/v1/sessions/{id}/memory` | 会话羁绊记忆（事实/情景/摘要 + 关系状态） |
 | PATCH/DELETE | `/api/v1/memory/facts/{id}` | 修改/置顶/归档一条事实 |

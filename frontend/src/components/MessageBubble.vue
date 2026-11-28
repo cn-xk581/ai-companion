@@ -1,5 +1,6 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { api } from '../api'
 
 const props = defineProps({
   role: { type: String, required: true },
@@ -7,9 +8,41 @@ const props = defineProps({
   timestamp: { type: String, default: '' },
   name: { type: String, default: '' },
   avatar: { type: String, default: '' },
+  characterId: { type: Number, default: 0 },
+  voiceId: { type: String, default: '' },
+  autoSpeak: { type: Boolean, default: false },
 })
 
 const isMe = computed(() => props.role === 'user')
+const loading = ref(false)
+const speaking = ref(false)
+let audio = null
+
+async function speak() {
+  if (loading.value || !props.content.trim()) return
+  loading.value = true
+  try {
+    const res = await api.synthesizeSpeech({
+      text: props.content,
+      characterId: props.characterId || null,
+      voiceId: props.voiceId || null,
+    })
+    audio = new Audio(res.url)
+    audio.onended = () => { speaking.value = false }
+    audio.onerror = () => { speaking.value = false }
+    speaking.value = true
+    await audio.play().catch(() => { speaking.value = false })
+  } catch {
+    speaking.value = false
+  } finally {
+    loading.value = false
+  }
+}
+
+onMounted(() => {
+  if (props.autoSpeak && !isMe.value) setTimeout(speak, 400)
+})
+onUnmounted(() => { if (audio) audio.pause() })
 const time = computed(() => {
   if (!props.timestamp) return ''
   const d = new Date(props.timestamp)
@@ -28,7 +61,19 @@ const time = computed(() => {
       <div class="bubble">
         <span class="text">{{ content }}</span>
       </div>
-      <time v-if="time" class="time num">{{ time }}</time>
+      <div class="under">
+        <time v-if="time" class="time num">{{ time }}</time>
+        <button
+          v-if="!isMe && content"
+          class="speak"
+          type="button"
+          :disabled="loading"
+          :aria-label="speaking ? '正在播放' : '转成语音'"
+          @click="speak"
+        >
+          {{ loading ? '…' : speaking ? '播放中' : '语音' }}
+        </button>
+      </div>
     </div>
   </div>
 </template>
@@ -100,9 +145,23 @@ const time = computed(() => {
   line-height: 1.68;
   white-space: pre-wrap;
 }
-.time {
+.under {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   margin-top: 4px;
+}
+.time {
   font-size: var(--step--1);
   color: var(--text-3);
 }
+.speak {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  color: var(--text-3);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.speak:hover { color: var(--text); background: var(--line-soft); }
+.speak:disabled { opacity: 0.6; }
 </style>
