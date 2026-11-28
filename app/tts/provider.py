@@ -17,6 +17,13 @@ class TTSUnavailable(RuntimeError):
 
 
 @dataclass
+class TTSAudio:
+    data: bytes
+    duration_ms: int = 0
+    size_bytes: int = 0
+
+
+@dataclass
 class VoiceConfig:
     provider: str = "dashscope_minimax"
     model: str = "MiniMax/speech-02-hd"
@@ -26,15 +33,16 @@ class VoiceConfig:
 
 
 class TTSProvider:
-    async def synthesize(self, text: str, voice: VoiceConfig) -> bytes:  # pragma: no cover
+    async def synthesize(self, text: str, voice: VoiceConfig) -> TTSAudio:  # pragma: no cover
         raise NotImplementedError
 
 
 class MockTTSProvider(TTSProvider):
     """离线测试用：返回一段可识别但不可播放的假 mp3。"""
 
-    async def synthesize(self, text: str, voice: VoiceConfig) -> bytes:
-        return b"ID3\x04\x00\x00\x00\x00\x00\x00" + text.encode("utf-8")[:32]
+    async def synthesize(self, text: str, voice: VoiceConfig) -> TTSAudio:
+        data = b"ID3\x04\x00\x00\x00\x00\x00\x00" + text.encode("utf-8")[:32]
+        return TTSAudio(data=data, duration_ms=max(800, len(text) * 180), size_bytes=len(data))
 
 
 class DashScopeMiniMaxTTS(TTSProvider):
@@ -43,7 +51,7 @@ class DashScopeMiniMaxTTS(TTSProvider):
         self._key = api_key
         self._timeout = timeout
 
-    async def synthesize(self, text: str, voice: VoiceConfig) -> bytes:
+    async def synthesize(self, text: str, voice: VoiceConfig) -> TTSAudio:
         params = voice.params or {}
         payload = {
             "model": voice.model,
@@ -78,9 +86,15 @@ class DashScopeMiniMaxTTS(TTSProvider):
         if not audio_hex:
             raise TTSUnavailable("TTS 返回空音频")
         try:
-            return bytes.fromhex(audio_hex)
+            audio = bytes.fromhex(audio_hex)
         except ValueError as exc:
             raise TTSUnavailable("TTS 返回的音频不是合法 hex") from exc
+        extra = (data.get("output") or {}).get("extra_info") or {}
+        return TTSAudio(
+            data=audio,
+            duration_ms=int(extra.get("audio_length") or 0),
+            size_bytes=int(extra.get("audio_size") or len(audio)),
+        )
 
 
 def _normalize_base(base_url: str) -> str:
@@ -114,5 +128,6 @@ __all__ = [
     "MockTTSProvider",
     "DashScopeMiniMaxTTS",
     "TTSUnavailable",
+    "TTSAudio",
     "create_tts_provider",
 ]

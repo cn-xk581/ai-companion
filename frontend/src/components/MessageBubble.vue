@@ -1,4 +1,4 @@
-<script setup>
+﻿<script setup>
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { api } from '../api'
 import { onSpeechStop, playSpeech, stopSpeech } from '../speech'
@@ -19,7 +19,30 @@ const isMe = computed(() => props.role === 'user')
 const loading = ref(false)
 const speaking = ref(false)
 const speechError = ref('')
+const progress = ref(0)
+const currentSec = ref(0)
+const totalSec = ref(0)
+let player = null
 let offStop = null
+
+function fmt(sec) {
+  const total = Math.max(0, Math.floor(sec || 0))
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`
+}
+
+function onProgress(current, duration) {
+  currentSec.value = current || 0
+  if (duration && Number.isFinite(duration)) totalSec.value = duration
+  progress.value = totalSec.value ? Math.min(100, (currentSec.value / totalSec.value) * 100) : 0
+}
+
+function seek(ev) {
+  if (!player || !totalSec.value) return
+  const rect = ev.currentTarget.getBoundingClientRect()
+  const ratio = Math.min(1, Math.max(0, (ev.clientX - rect.left) / rect.width))
+  player.currentTime = ratio * totalSec.value
+  player.play().catch(() => {})
+}
 
 async function speak() {
   if (loading.value || !props.content.trim()) return
@@ -32,7 +55,13 @@ async function speak() {
       sessionId: props.sessionId || null,
       voiceId: props.voiceId || null,
     })
-    playSpeech(res.url, () => { speaking.value = false })
+    progress.value = 0
+    currentSec.value = 0
+    totalSec.value = res.duration_ms ? res.duration_ms / 1000 : 0
+    player = playSpeech(res.url, {
+      onEnd: () => { speaking.value = false },
+      onProgress,
+    })
     speaking.value = true
   } catch (e) {
     speaking.value = false
@@ -43,7 +72,11 @@ async function speak() {
 }
 
 onMounted(() => {
-  offStop = onSpeechStop(() => { speaking.value = false })
+  offStop = onSpeechStop(() => {
+    speaking.value = false
+    currentSec.value = 0
+    progress.value = 0
+  })
   if (props.autoSpeak && !isMe.value) setTimeout(speak, 400)
 })
 onUnmounted(() => {
@@ -82,6 +115,12 @@ const time = computed(() => {
           {{ loading ? '…' : speaking ? '播放中' : '语音' }}
         </button>
         <span v-if="speechError" class="speak-err" :title="speechError">{{ speechError }}</span>
+      </div>
+      <div v-if="speaking || currentSec > 0" class="voice-line">
+        <span class="voice-bar" @click="seek">
+          <span class="voice-bar__fill" :style="{ width: progress + '%' }"></span>
+        </span>
+        <span class="voice-time num">{{ fmt(currentSec) }} / {{ fmt(totalSec) }}</span>
       </div>
     </div>
   </div>
@@ -173,6 +212,35 @@ const time = computed(() => {
 }
 .speak:hover { color: var(--text); background: var(--line-soft); }
 .speak:disabled { opacity: 0.6; }
+.voice-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+  width: 220px;
+  max-width: 100%;
+}
+.voice-bar {
+  position: relative;
+  flex: 1;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--line);
+  cursor: pointer;
+  overflow: hidden;
+}
+.voice-bar__fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: var(--accent);
+  border-radius: 999px;
+  transition: width 0.15s linear;
+}
+.voice-time {
+  font-size: 10px;
+  color: var(--text-3);
+  white-space: nowrap;
+}
 .speak-err {
   max-width: 220px;
   overflow: hidden;

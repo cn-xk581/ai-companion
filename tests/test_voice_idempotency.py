@@ -11,17 +11,17 @@ from app.services.voice_service import SpeechBusyError, VoiceService
 from app.storage.object_store import LocalStorage
 from app.storage.redis_client import InMemoryCache
 from app.storage.voice_store import InMemoryVoiceStore
-from app.tts.provider import TTSProvider, VoiceConfig
+from app.tts.provider import TTSAudio, TTSProvider, VoiceConfig
 
 
 class _SlowProvider(TTSProvider):
     def __init__(self) -> None:
         self.calls = 0
 
-    async def synthesize(self, text: str, voice: VoiceConfig) -> bytes:
+    async def synthesize(self, text: str, voice: VoiceConfig) -> TTSAudio:
         self.calls += 1
         await asyncio.sleep(0.25)
-        return b"ID3" + b"0" * 32
+        return TTSAudio(data=b"ID3" + b"0" * 32, duration_ms=1200, size_bytes=35)
 
 
 def _service(provider: TTSProvider):

@@ -118,7 +118,7 @@ class VoiceService:
         if not acquired:
             raise SpeechBusyError("这段语音正在生成，请稍候")
         try:
-            audio = await self.provider.synthesize(clean, VoiceConfig(
+            result = await self.provider.synthesize(clean, VoiceConfig(
                 provider=record.provider,
                 model=record.model,
                 base_voice_id=record.base_voice_id,
@@ -127,16 +127,18 @@ class VoiceService:
         finally:
             await self.ctx.cache.delete(lock_key)
         namespace = f"voices/{character_id or 'preset'}"
-        url = await self.storage.put(f"{namespace}/{cache_key}.mp3", audio, "audio/mpeg")
+        url = await self.storage.put(f"{namespace}/{cache_key}.mp3", result.data, "audio/mpeg")
+        duration_ms = int(result.duration_ms or 0)
         await self.store.save_cache(
             SpeechCacheRecord(
                 cache_key=cache_key,
                 character_id=character_id,
                 audio_url=url,
-                size_bytes=len(audio),
+                duration_ms=duration_ms,
+                size_bytes=int(result.size_bytes or len(result.data)),
             )
         )
-        return {"url": url, "cached": False, "duration_ms": 0}
+        return {"url": url, "cached": False, "duration_ms": duration_ms}
 
 
 __all__ = ["VoiceService", "AVAILABLE_VOICES", "DEFAULT_PARAMS", "SpeechBusyError"]
