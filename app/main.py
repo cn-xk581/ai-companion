@@ -267,8 +267,12 @@ except OSError:
     pass
 
 if (FRONTEND_DIST / "index.html").exists():
-    # 只挂 /assets，避免占用 /api、/docs 等路由
+    # 只挂前端静态目录，避免占用 /api、/docs 等路由
     app.mount("/assets", StaticFiles(directory=FRONTEND_DIST / "assets"), name="assets")
+    # public/ 下的资源（预设立绘等）会被 vite 复制到 dist 根目录
+    _presets_dir = FRONTEND_DIST / "presets"
+    if _presets_dir.exists():
+        app.mount("/presets", StaticFiles(directory=_presets_dir), name="presets")
 
 
 def run() -> None:
