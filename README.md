@@ -119,9 +119,11 @@
 
 ## 架构
 
-![简化请求链路](frontend/docs/screens/architecture-flow.jpg)
+![LangGraph 内部结构](frontend/docs/screens/langgraph-flow.png)
 
-> 简化请求链路：实际存储（PostgreSQL / Redis / 对象存储）由各层读写，不是只挂在最后一跳。
+> `companion_turn`：7 个节点 + 条件边。`intake` 负责召回与输入风控；`plan` 决定是否调工具；
+> `respond` 后必经 `safety_check`；高风险进 `human_gate` 挂起，恢复后统一到 `persist` 落库。
+> 每轮一个 checkpoint（`user:session:turn`），已完成节点不重跑。
 
 ```
 接入层  FastAPI（鉴权 / 限流 / 契约 / 错误码）
