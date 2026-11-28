@@ -47,11 +47,14 @@ class AppError(Exception):
         *,
         detail: dict[str, Any] | None = None,
         retry_after: float | None = None,
+        user_hint: str | None = None,
     ) -> None:
         super().__init__(message)
         self.message = message
         self.detail = detail or {}
         self.retry_after = retry_after
+        if user_hint:
+            self.user_message = user_hint
 
     @property
     def retryable(self) -> bool:
