@@ -119,6 +119,10 @@
 
 ## 架构
 
+![简化请求链路](frontend/docs/screens/architecture-flow.jpg)
+
+> 简化请求链路：实际存储（PostgreSQL / Redis / 对象存储）由各层读写，不是只挂在最后一跳。
+
 ```
 接入层  FastAPI（鉴权 / 限流 / 契约 / 错误码）
    ↓
