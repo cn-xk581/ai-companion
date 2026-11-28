@@ -51,10 +51,11 @@
   --accent-ink: #1a1206;
   --accent-soft: rgba(227, 178, 92, 0.12);
   --seam: #cf9a86;
-  --paper: #e9e4d7;
-  --paper-ink: #1d2320;
-  --me-bg: #26313f;
-  --me-ink: #e7e4dc;
+  /* 夜间的“信纸”气泡：深色纸面 + 浅色字，避免白天色块 */
+  --paper: #1d2634;
+  --paper-ink: #e7e4dc;
+  --me-bg: #2a3546;
+  --me-ink: #eef0e9;
   --ok: #7fb08a;
   --warn: #d9a04f;
   --bad: #cf7f74;
