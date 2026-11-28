@@ -14,6 +14,8 @@ from app.domain.character_card import (
     make_placeholder_png,
     normalize_card,
 )
+from sqlalchemy.exc import IntegrityError
+
 from app.domain.companion import ChatMessage, Persona
 from app.storage.character_store import (
     STATUS_ONLINE,
@@ -182,16 +184,7 @@ class CharacterService:
 
     async def create_session(self, user_id: int, character_id: int) -> dict[str, Any]:
         # 一个用户 × 一个角色只保留一段对话；已存在就返回旧会话
-        candidates = [
-            s
-            for s in await self.ctx.repo.list_sessions_by_user(user_id)
-            if s.character_id == character_id
-        ]
-        candidates.sort(
-            key=lambda s: (s.score, s.updated_at.timestamp() if s.updated_at else 0.0),
-            reverse=True,
-        )
-        for existing in candidates:
+        for existing in await self.ctx.repo.list_sessions_by_user(user_id):
             if existing.character_id == character_id:
                 return {
                     "session_id": existing.session_id,
@@ -214,7 +207,22 @@ class CharacterService:
         record.persona = _persona_from_card(version, char)
         record.character_id = char.id
         record.character_version_id = version.id
-        await self.ctx.repo.save_session(record)
+        try:
+            await self.ctx.repo.save_session(record)
+        except IntegrityError:
+            # 并发下另一个请求已经绑定了该角色：删掉刚建的空会话，返回已存在的
+            await self.ctx.repo.delete_session(session.session_id)
+            for existing in await self.ctx.repo.list_sessions_by_user(user_id):
+                if existing.character_id == char.id:
+                    return {
+                        "session_id": existing.session_id,
+                        "character_id": char.id,
+                        "character_version_id": existing.character_version_id,
+                        "name": existing.persona.name,
+                        "greeting": "",
+                        "reused": True,
+                    }
+            raise
         if version.greeting:
             await self.ctx.repo.append_message(
                 session.session_id, ChatMessage(role="assistant", content=version.greeting)

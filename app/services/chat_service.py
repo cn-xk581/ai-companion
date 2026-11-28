@@ -22,6 +22,8 @@ from app.core.loopguard import new_guard
 from app.domain.companion import ChatMessage, MoodState, Persona, RelationshipStage, TurnStatus
 from app.graph.context import GraphContext
 from app.graph.nodes.wrapup import SAFE_REPLY
+from sqlalchemy.exc import IntegrityError
+
 from app.storage.postgres import SessionRecord
 
 logger = logging.getLogger(__name__)
@@ -52,23 +54,24 @@ class ChatService:
     ) -> SessionRecord:
         session_id = session_id or uuid.uuid4().hex
         if preset_id:
-            candidates = [
-                s
-                for s in await self.ctx.repo.list_sessions_by_user(user_id)
-                if s.preset_id == preset_id
-            ]
-            if candidates:
-                return max(
-                    candidates,
-                    key=lambda s: (s.score, s.updated_at.timestamp() if s.updated_at else 0.0),
-                )
+            for candidate in await self.ctx.repo.list_sessions_by_user(user_id):
+                if candidate.preset_id == preset_id:
+                    return candidate
         existing = await self.ctx.repo.get_session(session_id)
         if existing is not None:
             if existing.user_id != user_id:
                 raise SessionOwnershipError(f"会话 {session_id} 不属于当前用户")
             return existing
         record = SessionRecord(session_id=session_id, user_id=user_id, preset_id=preset_id or None)
-        await self.ctx.repo.save_session(record)
+        try:
+            await self.ctx.repo.save_session(record)
+        except IntegrityError:
+            # 并发下唯一索引拦截：返回已经存在的那一段
+            if preset_id:
+                for candidate in await self.ctx.repo.list_sessions_by_user(user_id):
+                    if candidate.preset_id == preset_id:
+                        return candidate
+            raise
         if greeting:
             await self.ctx.repo.append_message(
                 session_id, ChatMessage(role="assistant", content=greeting)
@@ -85,26 +88,6 @@ class ChatService:
 
     async def list_sessions(self, user_id: str) -> list[dict[str, Any]]:
         records = await self.ctx.repo.list_sessions_by_user(user_id)
-        # 历史重复会话：保留好感度最高的一段（并列取最近更新）
-        best: dict[str, Any] = {}
-        for record in records:
-            key = (
-                f"character:{record.character_id}"
-                if record.character_id
-                else f"preset:{record.preset_id}"
-                if record.preset_id
-                else f"session:{record.session_id}"
-            )
-            current = best.get(key)
-            if current is None or (
-                record.score,
-                record.updated_at.timestamp() if record.updated_at else 0.0,
-            ) > (
-                current.score,
-                current.updated_at.timestamp() if current.updated_at else 0.0,
-            ):
-                best[key] = record
-        records = sorted(best.values(), key=lambda r: r.updated_at or 0, reverse=True)
         items: list[dict[str, Any]] = []
         for record in records:
             recent = await self.ctx.repo.recent_messages(record.session_id, 1)
