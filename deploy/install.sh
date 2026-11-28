@@ -31,6 +31,8 @@ PORT="$DEFAULT_PORT"
 WORKERS="1"
 DOMAIN=""
 LLM_KEY="${LLM_API_KEY:-}"
+TTS_KEY="${TTS_API_KEY:-}"
+TTS_BASE="${TTS_BASE_URL:-}"
 LLM_BASE_URL="${LLM_BASE_URL:-https://api.deepseek.com/v1}"
 LLM_MODEL="${LLM_MODEL:-deepseek-chat}"
 PIP_INDEX="https://pypi.tuna.tsinghua.edu.cn/simple"
@@ -57,6 +59,8 @@ usage() {
   --workers N         uvicorn worker 数（默认 1）
   --domain DOMAIN     配置 nginx 站点（如 chat.example.com）；不传则不装 nginx
   --llm-key KEY       LLM API Key（也可用环境变量 LLM_API_KEY；缺省时交互询问）
+--tts-key KEY       TTS API Key（MiniMax via 百炼；也可用 TTS_API_KEY）
+--tts-base-url URL  TTS Base URL（也可用 TTS_BASE_URL）
   --llm-base-url URL  OpenAI 兼容网关（默认 https://api.deepseek.com/v1）
   --llm-model NAME    模型名（默认 deepseek-chat）
   --pip-index URL     pip 源（默认清华镜像）
@@ -90,6 +94,8 @@ while [[ $# -gt 0 ]]; do
     --workers) WORKERS="$2"; shift 2 ;;
     --domain) DOMAIN="$2"; shift 2 ;;
     --llm-key) LLM_KEY="$2"; shift 2 ;;
+  --tts-key) TTS_KEY="$2"; shift 2 ;;
+  --tts-base-url) TTS_BASE="$2"; shift 2 ;;
     --llm-base-url) LLM_BASE_URL="$2"; shift 2 ;;
     --llm-model) LLM_MODEL="$2"; shift 2 ;;
     --pip-index) PIP_INDEX="$2"; shift 2 ;;
@@ -306,14 +312,23 @@ if [[ -f "$ENV_FILE" && "$DRY_RUN" != "1" ]]; then
 fi
 
 EXISTING_LLM_KEY=""; EXISTING_JWT=""; EXISTING_ADMIN=""; EXISTING_PG_PASS=""
+EXISTING_TTS_KEY=""; EXISTING_TTS_BASE=""
 if [[ -f "$ENV_FILE" ]]; then
   EXISTING_LLM_KEY=$(env_get "$ENV_FILE" LLM_API_KEY || true)
   EXISTING_JWT=$(env_get "$ENV_FILE" JWT_SECRET || true)
   EXISTING_ADMIN=$(env_get "$ENV_FILE" ADMIN_TOKEN || true)
   EXISTING_PG_PASS=$(env_get "$ENV_FILE" PG_PASSWORD || true)
+  EXISTING_TTS_KEY=$(env_get "$ENV_FILE" TTS_API_KEY || true)
+  EXISTING_TTS_BASE=$(env_get "$ENV_FILE" TTS_BASE_URL || true)
 fi
 
 [[ -z "$LLM_KEY" && -n "$EXISTING_LLM_KEY" ]] && LLM_KEY="$EXISTING_LLM_KEY"
+[[ -z "$TTS_KEY" && -n "$EXISTING_TTS_KEY" ]] && TTS_KEY="$EXISTING_TTS_KEY"
+[[ -z "$TTS_BASE" && -n "$EXISTING_TTS_BASE" ]] && TTS_BASE="$EXISTING_TTS_BASE"
+if [[ -n "$TTS_KEY" && -z "$TTS_BASE" ]]; then
+  die "配置了 TTS_API_KEY 但缺少 TTS_BASE_URL：加 --tts-base-url，或先 unset TTS_API_KEY 关闭语音"
+fi
+if [[ -n "$TTS_KEY" ]]; then TTS_ENABLED="true"; else TTS_ENABLED="false"; fi
 if [[ -z "$LLM_KEY" ]]; then
   if [[ "$DRY_RUN" == "1" ]]; then
     LLM_KEY="sk-dry-run-placeholder"
@@ -370,6 +385,14 @@ env_set "$ENV_FILE" PG_USER "$PG_USER"
 env_set "$ENV_FILE" PG_DB "$PG_DB"
 env_set "$ENV_FILE" PG_PASSWORD "$PG_PASSWORD"
 env_set "$ENV_FILE" PG_PORT "$PG_PORT"
+env_set "$ENV_FILE" TTS_ENABLED "$TTS_ENABLED"
+env_set "$ENV_FILE" TTS_PROVIDER "dashscope_minimax"
+env_set "$ENV_FILE" TTS_BASE_URL "$TTS_BASE"
+env_set "$ENV_FILE" TTS_API_KEY "$TTS_KEY"
+env_set "$ENV_FILE" TTS_MODEL "MiniMax/speech-02-hd"
+env_set "$ENV_FILE" TTS_DEFAULT_VOICE "female-shaonv"
+env_set "$ENV_FILE" TTS_MAX_CHARS "300"
+env_set "$ENV_FILE" TTS_RATE_LIMIT_PER_MIN "30"
 env_set "$ENV_FILE" REDIS_PORT "$REDIS_PORT"
 if [[ "$DRY_RUN" != "1" ]]; then
   # systemd 以 root 读取环境文件，再用 User= 降权；服务进程需要能读，故 root:group 640
