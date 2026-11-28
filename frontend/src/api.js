@@ -138,10 +138,10 @@ export const api = {
   deleteAvatar: () => request('/users/me/avatar', { method: 'DELETE' }),
 
   listSessions: () => request('/sessions'),
-  createSession: (sessionId, greeting = '') =>
+  createSession: (sessionId, greeting = '', presetId = '') =>
     request('/sessions', {
       method: 'POST',
-      body: { session_id: sessionId || null, greeting },
+      body: { session_id: sessionId || null, greeting, preset_id: presetId || null },
     }),
   getSession: (id) => request(`/sessions/${encodeURIComponent(id)}`),
   getHistory: (id, limit = 100) =>

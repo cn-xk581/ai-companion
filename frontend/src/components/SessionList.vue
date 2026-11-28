@@ -7,7 +7,7 @@ const props = defineProps({
   sessions: { type: Array, default: () => [] },
   activeId: { type: String, default: '' },
 })
-const emit = defineEmits(['select', 'new'])
+const emit = defineEmits(['select'])
 
 const rows = computed(() =>
   props.sessions.map((s) => ({
@@ -22,12 +22,11 @@ const rows = computed(() =>
   <div class="list">
     <header class="list__head">
       <h2 class="list__title serif">聊天</h2>
-      <button class="new" title="开始一段新对话" aria-label="新对话" @click="emit('new')">＋</button>
     </header>
 
     <div class="list__body">
       <p v-if="!rows.length" class="empty">
-        还没有在聊的人。<br />点右上角「＋」，或者去「人物」里挑一个。
+        还没有在聊的人。<br />去「人物」里挑一个开始。
       </p>
       <button
         v-for="(s, i) in rows"

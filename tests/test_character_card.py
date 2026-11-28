@@ -407,3 +407,43 @@ def test_voice_config_and_speech_cache():
             headers=_headers(other["access_token"]),
         )
         assert denied.status_code == 403
+
+def test_one_session_per_character_and_preset():
+    with _client() as client:
+        owner = _register(client)
+        headers = _headers(owner["access_token"])
+        imported = client.post(
+            "/api/v1/characters/import",
+            files={"file": ("card.json", FIXTURE.read_bytes(), "application/json")},
+            headers=headers,
+        )
+        cid = imported.json()["character"]["character_id"]
+
+        first = client.post(f"/api/v1/characters/{cid}/sessions", headers=headers).json()
+        second = client.post(f"/api/v1/characters/{cid}/sessions", headers=headers).json()
+        assert first["session_id"] == second["session_id"]
+        assert second["reused"] is True
+
+        other = _register(client)
+        other_session = client.post(
+            f"/api/v1/characters/{cid}/sessions", headers=_headers(other["access_token"])
+        ).json()
+        assert other_session["session_id"] != first["session_id"]
+
+        preset1 = client.post(
+            "/api/v1/sessions",
+            json={"preset_id": "xiaorou", "greeting": "（开场白）"},
+            headers=headers,
+        ).json()
+        preset2 = client.post(
+            "/api/v1/sessions",
+            json={"preset_id": "xiaorou", "greeting": "（开场白）"},
+            headers=headers,
+        ).json()
+        assert preset1["session_id"] == preset2["session_id"]
+        history = client.get(
+            f"/api/v1/sessions/{preset1['session_id']}/history", headers=headers
+        ).json()["messages"]
+        assert len([m for m in history if m["role"] == "assistant"]) == 1
+        listed = client.get("/api/v1/sessions", headers=headers).json()["sessions"]
+        assert len([s for s in listed if s.get("preset_id") == "xiaorou"]) == 1

@@ -86,6 +86,7 @@ class SessionRecord:
     mood: MoodState = field(default_factory=MoodState)
     character_id: int | None = None
     character_version_id: int | None = None
+    preset_id: str | None = None
     created_at: datetime | None = None
     updated_at: datetime | None = None
 
@@ -452,6 +453,7 @@ class SessionRow(Base):
     user_id: Mapped[int] = mapped_column(BigInteger, index=True)
     character_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True, index=True)
     character_version_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    preset_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     persona: Mapped[dict] = mapped_column(JSON, default=dict)
     stage: Mapped[str] = mapped_column(String(32), default="stranger")
     score: Mapped[float] = mapped_column(Float, default=0.0)
@@ -709,6 +711,7 @@ class PostgresRepository(Repository):
             row.mood = record.mood.model_dump(mode="json")
             row.character_id = record.character_id
             row.character_version_id = record.character_version_id
+            row.preset_id = record.preset_id or None
             row.updated_at = now
             await session.commit()
 
@@ -887,6 +890,7 @@ def _session(row: SessionRow) -> SessionRecord:
         mood=mood,
         character_id=int(row.character_id) if row.character_id else None,
         character_version_id=int(row.character_version_id) if row.character_version_id else None,
+        preset_id=row.preset_id or None,
         created_at=row.created_at,
         updated_at=row.updated_at,
     )

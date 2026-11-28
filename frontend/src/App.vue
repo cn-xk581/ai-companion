@@ -85,26 +85,19 @@ async function openSession(sessionId) {
   }
 }
 
-async function newSession() {
-  error.value = ''
-  try {
-    const created = await api.createSession()
-    detail.value = created
-    activeId.value = created.session_id
-    view.value = 'chat'
-    chatKey.value += 1
-    await refreshSessions()
-  } catch (e) {
-    error.value = e.message || '创建会话失败'
-  }
-}
 
 async function startCharacter(preset) {
   if (creating.value) return
   creating.value = preset.id
   error.value = ''
   try {
-    const created = await api.createSession(null, preset.greeting || '')
+    const existing = sessions.value.find((s) => s.preset_id === preset.id)
+    if (existing) {
+      await openSession(existing.session_id)
+      view.value = 'chat'
+      return
+    }
+    const created = await api.createSession(null, preset.greeting || '', preset.id)
     await api.updatePersona(created.session_id, preset.persona)
     detail.value = await api.getSession(created.session_id)
     activeId.value = created.session_id
@@ -213,7 +206,6 @@ onMounted(() => {
         :sessions="sessions"
         :active-id="activeId"
         @select="openSession"
-        @new="newSession"
       />
     </aside>
 
@@ -249,8 +241,7 @@ onMounted(() => {
           左边选一个人接着说，或者点「人物」，从几位预设角色里挑一个开始。
         </p>
         <div class="empty__actions">
-          <button class="btn btn--primary" @click="newSession">开一段新对话</button>
-          <button class="btn btn--quiet" @click="view = 'characters'">去看看人物</button>
+          <button class="btn btn--primary" @click="view = 'characters'">去人物里挑一个</button>
         </div>
       </section>
     </main>

@@ -181,6 +181,17 @@ class CharacterService:
     # ---------------- 会话 ----------------
 
     async def create_session(self, user_id: int, character_id: int) -> dict[str, Any]:
+        # 一个用户 × 一个角色只保留一段对话；已存在就返回旧会话
+        for existing in await self.ctx.repo.list_sessions_by_user(user_id):
+            if existing.character_id == character_id:
+                return {
+                    "session_id": existing.session_id,
+                    "character_id": character_id,
+                    "character_version_id": existing.character_version_id,
+                    "name": existing.persona.name,
+                    "greeting": "",
+                    "reused": True,
+                }
         char = await self.store.get(character_id)
         if char is None or char.status != STATUS_ONLINE:
             raise LookupError("角色不存在或已下架")

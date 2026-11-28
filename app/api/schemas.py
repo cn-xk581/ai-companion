@@ -32,6 +32,7 @@ class ChatResponse(BaseModel):
 class SessionCreateRequest(BaseModel):
     session_id: str | None = Field(default=None, max_length=64)
     greeting: str | None = Field(default=None, max_length=1000)
+    preset_id: str | None = Field(default=None, max_length=64)
 
 
 class CharacterVersionInfo(BaseModel):
@@ -53,6 +54,7 @@ class SessionDetailResponse(BaseModel):
     mood: MoodState
     mood_label: str
     character: CharacterVersionInfo | None = None
+    preset_id: str | None = None
 
 
 class SessionListItem(BaseModel):
@@ -66,6 +68,7 @@ class SessionListItem(BaseModel):
     mood_label: str
     last_message: str = ""
     last_time: Any | None = None
+    preset_id: str | None = None
 
 
 class SessionListResponse(BaseModel):

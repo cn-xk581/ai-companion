@@ -47,14 +47,20 @@ class ChatService:
 
     # ---------------- 会话 ----------------
 
-    async def create_session(self, session_id: str | None, user_id: str, greeting: str = "") -> SessionRecord:
+    async def create_session(
+        self, session_id: str | None, user_id: str, greeting: str = "", preset_id: str = ""
+    ) -> SessionRecord:
         session_id = session_id or uuid.uuid4().hex
+        if preset_id:
+            for candidate in await self.ctx.repo.list_sessions_by_user(user_id):
+                if candidate.preset_id == preset_id:
+                    return candidate
         existing = await self.ctx.repo.get_session(session_id)
         if existing is not None:
             if existing.user_id != user_id:
                 raise SessionOwnershipError(f"会话 {session_id} 不属于当前用户")
             return existing
-        record = SessionRecord(session_id=session_id, user_id=user_id)
+        record = SessionRecord(session_id=session_id, user_id=user_id, preset_id=preset_id or None)
         await self.ctx.repo.save_session(record)
         if greeting:
             await self.ctx.repo.append_message(
@@ -73,7 +79,18 @@ class ChatService:
     async def list_sessions(self, user_id: str) -> list[dict[str, Any]]:
         records = await self.ctx.repo.list_sessions_by_user(user_id)
         items: list[dict[str, Any]] = []
+        seen: set[str] = set()
         for record in records:
+            key = (
+                f"character:{record.character_id}"
+                if record.character_id
+                else f"preset:{record.preset_id}"
+                if record.preset_id
+                else f"session:{record.session_id}"
+            )
+            if key in seen:
+                continue
+            seen.add(key)
             recent = await self.ctx.repo.recent_messages(record.session_id, 1)
             last = recent[-1] if recent else None
             items.append(
@@ -88,6 +105,7 @@ class ChatService:
                     "mood_label": _mood_label(record.mood),
                     "last_message": (last.content[:60] if last else ""),
                     "last_time": (last.timestamp if last else record.updated_at),
+                    "preset_id": record.preset_id,
                 }
             )
         return items

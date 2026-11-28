@@ -73,7 +73,7 @@
 |---|---|---|
 | 角色注册 | 导入 SillyTavern PNG/JSON（V1–V3），版本快照、世界书、按名字/标签搜索 | `character_service` + `characters` |
 | 角色版本 | 改人设 = 新版本；会话锁版本，显式同步 | `character_versions` + `sessions` |
-| 多会话 | 同一角色可开多段关系，互不串味 | `sessions` + `session_summaries` |
+| 角色对话 | 一个用户 × 一个角色只保留一段长期对话；不同角色互不串味 | `sessions` + `session_summaries` |
 | 三层记忆 | 事实 / 共同经历 / 会话摘要，冲突软覆盖、时间衰减、LLM 压缩 | `memory_service` + `relation_*` |
 | 关系状态 | 好感 / 阶段 / 情绪 / 专属称呼，按用户×角色隔离 | `user_character_relations` |
 | 音色与语音 | 每个角色绑定基础音色 + 固定参数；开场白自动朗读，后续回复可手动转语音（缓存复用） | `character_voices` / `speech_cache` + `VoiceService` |
@@ -91,7 +91,7 @@
 |---|---|
 | 角色写死在代码/提示词里 | 角色是注册表数据，可导入、可版本化、可搜索 |
 | 记忆 = 把聊天记录塞回上下文 | 记忆是独立引擎：结构化事实 + 情景 + 摘要，有冲突/衰减/预算 |
-| 一个角色一条对话线 | 关系（用户×角色）+ 多会话线程，L2 共享、L3 隔离 |
+| 一个角色可开多段 | 关系（用户×角色）+ 单会话线程，L2/L3 分层但仍按角色隔离 |
 | 工具调用写死在流程里 | Skill/MCP 可插拔，白名单 + 注册中心，动态上下线 |
 | 进程挂了这轮就没了 | 按轮 checkpoint，崩溃/复核后继续跑 |
 | 手工部署、卸载留一堆残留 | 清单驱动安装/卸载，dry-run + 自检 |
@@ -187,7 +187,7 @@ persist（情绪推进 → 关系推进 → 记忆抽取 → 消息/快照落库
 |---|---|---|
 | 账号 | `users` / `user_auth` / `user_profile` | BIGINT 主键、argon2id、access+refresh 轮换、禁言/封禁状态 |
 | 角色 | `characters` / `character_versions` / `character_lorebooks` / `character_lorebook_entries` / `character_media` | 角色卡导入导出、版本快照、世界书、头像 |
-| 会话与记忆 | `sessions` / `messages` / `turns` / `turn_events` + `user_character_relations` / `relation_facts` / `relation_episodes` / `session_summaries` | 多会话、锁版本、三层记忆、全链路审计 |
+| 会话与记忆 | `sessions` / `messages` / `turns` / `turn_events` + `user_character_relations` / `relation_facts` / `relation_episodes` / `session_summaries` | 单角色单会话、锁版本、三层记忆、全链路审计 |
 
 ### 三层记忆（和酒馆最大的区别）
 
@@ -226,7 +226,7 @@ L3 会话记忆      session_summaries    这段对话的滚动摘要 + 未完�
 1. **越聊越懂你**：事实、经历、摘要三层记忆 + 冲突覆盖 + 遗忘曲线，不是把聊天记录塞回提示词；
 2. **人设不漂移**：关系/情绪/阶段是图状态 + 规则推进，模型只负责说话；
 3. **角色卡无损**：PNG/JSON 导入导出、版本快照、世界书、原始卡兜底；
-4. **多会话不串味**：会话锁版本，L3 记忆按会话隔离，L1/L2 跨会话共享；
+4. **角色之间不串味**：一个用户×角色一段对话，L3 记忆按会话隔离，L1/L2 跨角色/会话共享；
 5. **可解释**：每次 LLM/Skill/MCP 调用、每个决策都有 span，排障不靠猜；
 6. **可运营**：Skill 注册中心动态上下线，白名单隔离，错误分类重试、SingleFlight、防循环；
 7. **可部署**：清单驱动安装/卸载，dry-run，systemd + nginx + compose，卸载可自检。
@@ -476,7 +476,7 @@ systemd `companion`、compose 项目 `companion`（PG + Redis，端口只绑 127
 5. **主动消息/纪念日推送尚未接入**：日历 MCP 已能存提醒，缺一个后台调度器（下一优先级）；
 6. **多设备同步、已读状态、消息撤回**等产品功能未做；
 7. **审计事件暂无 TTL 清理**，量大后需按保留策略归档；
-8. **前端支持多会话，但没做分页/虚拟滚动**：左栏可切换多个会话，同一时刻只渲染一个会话的聊天区；
+8. **前端每个角色一个会话，没做分页/虚拟滚动**：左栏列出所有角色会话，同一时刻只渲染一个聊天区；
    历史消息一次最多加载 300 条（后端上限），会话列表一次拉全量。数据量再涨需要加分页或窗口化渲染。
 
 ---
