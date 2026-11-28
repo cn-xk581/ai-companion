@@ -123,6 +123,11 @@ class CharacterService:
     ) -> CharacterRecord:
         existing = await self.store.get_by_preset(user_id, preset_id)
         if existing is not None:
+            if not existing.cover_url:
+                updated = await self.store.update(
+                    existing.id, cover_url=f"/presets/{preset_id}.webp"
+                )
+                return updated or existing
             return existing
         name = str(persona.get("name") or "预设角色")[:64]
         description = str(persona.get("description") or persona.get("background") or "")
@@ -131,7 +136,7 @@ class CharacterService:
             name=name,
             nickname=str(persona.get("nickname") or "")[:64],
             summary=(" ".join(description.split())[:180]),
-            cover_url="",
+            cover_url=f"/presets/{preset_id}.webp",
             tags=list(persona.get("tags") or []),
             visibility=VIS_PRIVATE,
             status=STATUS_ONLINE,

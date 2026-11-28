@@ -496,6 +496,7 @@ def test_preset_session_binds_character_and_has_memory():
 
         detail = client.get(f"/api/v1/sessions/{sid}", headers=headers).json()
         assert detail["character"]["character_id"] == first.json()["character_id"]
+        assert detail["persona"]["avatar"] == "/presets/xiaorou.webp"
 
         memory = client.get(f"/api/v1/sessions/{sid}/memory", headers=headers)
         assert memory.status_code == 200, memory.text

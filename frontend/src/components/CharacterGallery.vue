@@ -229,8 +229,9 @@ onMounted(load)
     <p class="hint hint--small">先用这些人设试试；点开就是一段新会话。</p>
     <div class="grid">
       <article v-for="p in PRESETS" :key="p.id" class="card">
-        <span class="card__portrait card__portrait--blank">
-          <span class="card__initial card__initial--blank serif">{{ p.name.slice(0, 1) }}</span>
+        <span class="card__portrait" :class="{ 'card__portrait--blank': !p.cover }">
+          <img v-if="p.cover" :src="p.cover" :alt="p.name" />
+          <span v-else class="card__initial card__initial--blank serif">{{ p.name.slice(0, 1) }}</span>
           <span class="card__tags">
             <span class="card__tag">预设</span>
           </span>
