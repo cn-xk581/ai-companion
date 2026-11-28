@@ -16,11 +16,13 @@ const props = defineProps({
 const isMe = computed(() => props.role === 'user')
 const loading = ref(false)
 const speaking = ref(false)
+const speechError = ref('')
 let audio = null
 
 async function speak() {
   if (loading.value || !props.content.trim()) return
   loading.value = true
+  speechError.value = ''
   try {
     const res = await api.synthesizeSpeech({
       text: props.content,
@@ -32,8 +34,9 @@ async function speak() {
     audio.onerror = () => { speaking.value = false }
     speaking.value = true
     await audio.play().catch(() => { speaking.value = false })
-  } catch {
+  } catch (e) {
     speaking.value = false
+    speechError.value = e.message || '语音合成失败'
   } finally {
     loading.value = false
   }
@@ -73,6 +76,7 @@ const time = computed(() => {
         >
           {{ loading ? '…' : speaking ? '播放中' : '语音' }}
         </button>
+        <span v-if="speechError" class="speak-err" :title="speechError">{{ speechError }}</span>
       </div>
     </div>
   </div>
@@ -164,4 +168,12 @@ const time = computed(() => {
 }
 .speak:hover { color: var(--text); background: var(--line-soft); }
 .speak:disabled { opacity: 0.6; }
+.speak-err {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--bad);
+}
 </style>

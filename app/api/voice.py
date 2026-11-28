@@ -37,6 +37,21 @@ async def _require_character(request: Request, character_id: int):
     return char
 
 
+@router.get("/tts/status")
+async def tts_status(request: Request, user: AuthUser = Depends(get_current_user)):
+    settings = request.app.state.ctx.settings
+    service = request.app.state.voice_service
+    return {
+        "enabled": bool(settings.tts_enabled),
+        "provider": settings.tts_provider,
+        "model": settings.tts_model,
+        "base_url_configured": bool(settings.tts_base_url),
+        "key_configured": bool(settings.tts_api_key),
+        "provider_ready": service.provider is not None,
+        "default_voice": settings.tts_default_voice,
+    }
+
+
 @router.get("/characters/{character_id}/voice")
 async def get_voice(
     character_id: int, request: Request, user: AuthUser = Depends(get_current_user)
