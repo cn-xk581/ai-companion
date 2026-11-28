@@ -347,7 +347,7 @@ else
 fi
 
 [[ "$DRY_RUN" == "1" ]] || : >"$ENV_FILE"
-env_set "$ENV_FILE" APP_NAME '"AI 伴侣 Agent"'
+env_set "$ENV_FILE" APP_NAME '"Companion Platform"'
 env_set "$ENV_FILE" ENVIRONMENT "$APP_ENV"
 env_set "$ENV_FILE" LOG_LEVEL "INFO"
 env_set "$ENV_FILE" LLM_API_KEY "$LLM_KEY"

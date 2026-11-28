@@ -49,11 +49,11 @@ function switchMode() {
 <template>
   <div class="gate">
     <section class="word">
-      <p class="mark serif">小柔</p>
-      <p class="quote serif">「你回来啦。<br />今天想从哪儿说起？」</p>
+      <p class="mark serif">Companion</p>
+      <p class="quote serif">「把角色、记忆和关系，<br />做成能自己掌控的平台。」</p>
       <p class="explain">
+        自托管的陪伴 Agent 平台：导入角色卡、开始一段会成长的对话；
         她记得你说过的事，关系会从陌生一点点往前走。
-        想改她的性格、说话方式或者禁区，进去以后在左下角「设置」里都能改。
       </p>
     </section>
 

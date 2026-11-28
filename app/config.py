@@ -21,7 +21,7 @@ class Settings(BaseSettings):
         env_file=".env", env_file_encoding="utf-8", extra="ignore"
     )
 
-    app_name: str = "AI 伴侣 Agent"
+    app_name: str = "Companion Platform"
     domain: str = "companion"
     environment: str = "dev"
     log_level: str = "INFO"

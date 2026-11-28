@@ -1,7 +1,7 @@
 [project]
 name = "companion-agent"
 version = "2.0.0"
-description = "AI 伴侣 Agent：Skill/MCP 分层 + 多 Agent 隔离 + Redis Skill 注册中心 + LangGraph 检查点续跑 + SingleFlight 去重"
+description = "Companion Platform：自托管的长期记忆对话 Agent 平台（角色注册表 + 三层记忆 + Skill/MCP 扩展 + LangGraph 运行时）"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
