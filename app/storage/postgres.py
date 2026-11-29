@@ -180,6 +180,11 @@ class Repository(ABC):
     async def recent_messages(self, session_id: str, limit: int) -> list[ChatMessage]: ...
 
     @abstractmethod
+    async def messages_after(
+        self, session_id: str, after_id: int, limit: int = 80
+    ) -> list[ChatMessage]: ...
+
+    @abstractmethod
     async def clear_messages(self, session_id: str) -> None: ...
 
     # ---- 轮次 ----
@@ -228,6 +233,7 @@ class InMemoryRepository(Repository):
         self._seq = 0
         self._sessions: dict[str, SessionRecord] = {}
         self._messages: dict[str, list[ChatMessage]] = {}
+        self._message_seq = 0
         self._turns: dict[str, dict[str, Any]] = {}
         self._events: dict[str, list[dict[str, Any]]] = {}
         self._event_seq = 0
@@ -354,10 +360,23 @@ class InMemoryRepository(Repository):
         self._messages.pop(session_id, None)
 
     async def append_message(self, session_id: str, message: ChatMessage) -> None:
+        self._message_seq += 1
+        if message.message_id is None:
+            message = message.model_copy(update={"message_id": self._message_seq})
         self._messages.setdefault(session_id, []).append(message)
 
     async def recent_messages(self, session_id: str, limit: int) -> list[ChatMessage]:
         return self._messages.get(session_id, [])[-limit:]
+
+    async def messages_after(
+        self, session_id: str, after_id: int, limit: int = 80
+    ) -> list[ChatMessage]:
+        rows = [
+            m
+            for m in self._messages.get(session_id, [])
+            if (m.message_id or 0) > int(after_id)
+        ]
+        return rows[:limit]
 
     async def clear_messages(self, session_id: str) -> None:
         self._messages.pop(session_id, None)
@@ -783,8 +802,37 @@ class PostgresRepository(Repository):
                 )
             ).scalars().all()
         return [
-            ChatMessage(role=r.role, content=r.content, tool_name=r.tool_name, timestamp=r.created_at)
+            ChatMessage(
+                role=r.role,
+                content=r.content,
+                tool_name=r.tool_name,
+                timestamp=r.created_at,
+                message_id=r.id,
+            )
             for r in reversed(rows)
+        ]
+
+    async def messages_after(
+        self, session_id: str, after_id: int, limit: int = 80
+    ) -> list[ChatMessage]:
+        async with self._session_factory() as session:
+            rows = (
+                await session.execute(
+                    select(MessageRow)
+                    .where(MessageRow.session_id == session_id, MessageRow.id > int(after_id))
+                    .order_by(MessageRow.id.asc())
+                    .limit(limit)
+                )
+            ).scalars().all()
+        return [
+            ChatMessage(
+                role=r.role,
+                content=r.content,
+                tool_name=r.tool_name,
+                timestamp=r.created_at,
+                message_id=r.id,
+            )
+            for r in rows
         ]
 
     async def clear_messages(self, session_id: str) -> None:

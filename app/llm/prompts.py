@@ -163,9 +163,18 @@ SUMMARY_SYSTEM = """把下面的对话压缩成不超过 150 字的事实摘要�
 正在推进的事；不要评价、不要编造。"""
 
 
-def build_summary_messages(history: list[dict[str, str]]) -> list[dict[str, str]]:
-    body = "\n".join(f"{m.get('role')}: {m.get('content', '')[:120]}" for m in history[-20:])
+def build_summary_messages(
+    history: list[dict[str, str]], previous_summary: str = ""
+) -> list[dict[str, str]]:
+    body = "\n".join(f"{m.get('role')}: {m.get('content', '')[:120]}" for m in history[-40:])
+    old = (previous_summary or "").strip()
+    content = (
+        f"已有摘要（必须保持其中仍有效的信息）：\n{old[:1200]}\n\n"
+        f"上次摘要之后的新对话：\n{body[:3000]}"
+        if old
+        else body[:3000]
+    )
     return [
         {"role": "system", "content": SUMMARY_SYSTEM},
-        {"role": "user", "content": body[:3000]},
+        {"role": "user", "content": content},
     ]

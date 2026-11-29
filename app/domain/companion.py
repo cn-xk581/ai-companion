@@ -131,6 +131,7 @@ class ChatMessage(BaseModel):
     content: str
     tool_name: str | None = None
     timestamp: datetime = Field(default_factory=_now)
+    message_id: int | None = None
 
 
 class TurnStatus:

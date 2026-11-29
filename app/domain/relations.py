@@ -96,6 +96,10 @@ class SessionSummary:
     summary: str
     covered_until_msg_id: int | None = None
     covered_turns: int = 0
+    version: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    latency_ms: int = 0
     token_estimate: int = 0
     updated_at: datetime | None = None
 

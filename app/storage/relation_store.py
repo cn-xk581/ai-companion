@@ -112,6 +112,10 @@ class SummaryRow(Base):
     summary: Mapped[str] = mapped_column(Text)
     covered_until_msg_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     covered_turns: Mapped[int] = mapped_column(Integer, default=0)
+    version: Mapped[int] = mapped_column(Integer, default=0)
+    input_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    output_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    latency_ms: Mapped[int] = mapped_column(Integer, default=0)
     token_estimate: Mapped[int] = mapped_column(Integer, default=0)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
@@ -651,6 +655,10 @@ class PostgresRelationStore(RelationStore):
             summary=row.summary,
             covered_until_msg_id=row.covered_until_msg_id,
             covered_turns=int(row.covered_turns or 0),
+            version=int(row.version or 0),
+            input_tokens=int(row.input_tokens or 0),
+            output_tokens=int(row.output_tokens or 0),
+            latency_ms=int(row.latency_ms or 0),
             token_estimate=int(row.token_estimate or 0),
             updated_at=row.updated_at,
         )
@@ -664,6 +672,10 @@ class PostgresRelationStore(RelationStore):
             row.summary = summary.summary
             row.covered_until_msg_id = summary.covered_until_msg_id
             row.covered_turns = summary.covered_turns
+            row.version = summary.version
+            row.input_tokens = summary.input_tokens
+            row.output_tokens = summary.output_tokens
+            row.latency_ms = summary.latency_ms
             row.token_estimate = summary.token_estimate
             row.updated_at = now()
             await session.commit()

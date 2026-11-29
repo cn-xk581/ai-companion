@@ -6,6 +6,7 @@ import json
 import logging
 import math
 import re
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -14,6 +15,7 @@ from app.domain.relations import (
     FACT_ACTIVE,
     FACT_PENDING,
     Fact,
+    SessionSummary,
     content_hash,
     fact_key_norm,
     now,
@@ -470,37 +472,51 @@ class MemoryService:
                 pass
 
     async def summarize_session(self, user_id: int, session_id: str) -> str | None:
-        """把最近 40 条对话压成摘要；不足 8 条或 LLM 失败则跳过。"""
+        """增量摘要：旧摘要 + 上次摘要位置之后的新消息，不覆盖早期信息。"""
         relation = await self.relation_for_session(user_id, session_id)
         if relation is None:
             return None
-        messages = await self.ctx.repo.recent_messages(session_id, 40)
-        if len(messages) < 8:
-            return None
-        from app.llm.prompts import build_summary_messages
-
+        previous = await self.store.get_summary(session_id)
+        after_id = int(previous.covered_until_msg_id or 0) if previous else 0
+        messages = await self.ctx.repo.messages_after(session_id, after_id, 80)
         transcript = [
             {"role": m.role, "content": m.content}
             for m in messages
             if m.role in ("user", "assistant")
         ]
+        min_new = 8 if previous is None else 2
+        if len(transcript) < min_new:
+            return previous.summary if previous else None
+        from app.llm.prompts import build_summary_messages
+
+        started = time.perf_counter()
         try:
             result = await self.ctx.llm.complete(
-                build_summary_messages(transcript), temperature=0.0, max_tokens=300
+                build_summary_messages(
+                    transcript, previous.summary if previous else ""
+                ),
+                temperature=0.0,
+                max_tokens=300,
             )
-            text = (result.content or "").strip()
         except Exception as exc:  # noqa: BLE001 - 摘要失败不阻断
             logger.warning("[memory] 摘要失败：%s", exc)
             return None
+        latency_ms = int((time.perf_counter() - started) * 1000)
+        text = (result.content or "").strip()
         if not text:
             return None
-        from app.domain.relations import SessionSummary
-
+        usage = result.usage or {}
+        user_turns = sum(1 for m in transcript if m["role"] == "user")
         await self.store.save_summary(
             SessionSummary(
                 session_id=session_id,
                 summary=text[:1200],
-                covered_turns=len(transcript),
+                covered_until_msg_id=messages[-1].message_id,
+                covered_turns=(previous.covered_turns if previous else 0) + user_turns,
+                version=(previous.version if previous else 0) + 1,
+                input_tokens=int(usage.get("prompt_tokens") or usage.get("input_tokens") or 0),
+                output_tokens=int(usage.get("completion_tokens") or usage.get("output_tokens") or 0),
+                latency_ms=latency_ms,
                 token_estimate=len(text),
             )
         )

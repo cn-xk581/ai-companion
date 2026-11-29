@@ -1,4 +1,4 @@
-"""羁绊记忆：冲突覆盖 / 强化 / 遗忘 / 隔离 / 分组。"""
+﻿"""羁绊记忆：冲突覆盖 / 强化 / 遗忘 / 隔离 / 分组。"""
 from __future__ import annotations
 
 import asyncio
@@ -478,5 +478,60 @@ def test_fact_recall_prioritizes_query_relevant_fact():
 
         lines = await service.recall(relation.id, "s1", "我生日是哪天", limit=12)
         assert any("3月2日" in line for line in lines)
+
+    asyncio.run(run())
+
+def test_incremental_summary_keeps_pointer_and_version():
+    async def run():
+        repo = InMemoryRepository()
+        record = await _session(repo)
+        store = InMemoryRelationStore()
+
+        class SummaryLLM:
+            def __init__(self):
+                self.calls = []
+
+            async def complete(self, messages, **kwargs):
+                from app.llm.base import LLMResult
+
+                self.calls.append(messages)
+                return LLMResult(
+                    content=f"摘要版本{len(self.calls)}",
+                    usage={"prompt_tokens": 10, "completion_tokens": 3},
+                )
+
+        llm = SummaryLLM()
+        ctx = SimpleNamespace(repo=repo, settings=SimpleNamespace(memory_top_k=5), llm=llm)
+        service = MemoryService(ctx, store)
+        relation = await service.relation_for_session(1, "s1")
+
+        from app.domain.companion import ChatMessage
+
+        for i in range(5):
+            await repo.append_message("s1", ChatMessage(role="user", content=f"用户{i}"))
+            await repo.append_message("s1", ChatMessage(role="assistant", content=f"回复{i}"))
+
+        first = await service.summarize_session(1, "s1")
+        assert first == "摘要版本1"
+        s1 = await store.get_summary("s1")
+        assert s1.version == 1
+        assert s1.covered_turns == 5
+        assert s1.covered_until_msg_id is not None
+        first_pointer = s1.covered_until_msg_id
+        assert s1.input_tokens == 10 and s1.output_tokens == 3
+
+        for i in range(2):
+            await repo.append_message("s1", ChatMessage(role="user", content=f"新用户{i}"))
+            await repo.append_message("s1", ChatMessage(role="assistant", content=f"新回复{i}"))
+
+        second = await service.summarize_session(1, "s1")
+        assert second == "摘要版本2"
+        s2 = await store.get_summary("s1")
+        assert s2.version == 2
+        assert s2.covered_turns == 7
+        assert s2.covered_until_msg_id != first_pointer
+        second_user_prompt = llm.calls[1][1]["content"]
+        assert "已有摘要" in second_user_prompt and "摘要版本1" in second_user_prompt
+        assert "新用户" in second_user_prompt
 
     asyncio.run(run())
