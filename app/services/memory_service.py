@@ -340,6 +340,7 @@ class MemoryService:
             saved_facts += 1
 
         saved_episodes = 0
+        deferred_vectors: list[tuple[int, MemoryItem, list[float]]] = []
         episode_items = [e for e in (episodes or []) if len(str(e.get("summary") or "").strip()) >= 2]
         embeddings: list[list[float]] = []
         embedder = getattr(self.ctx, "embedder", None)
@@ -364,23 +365,39 @@ class MemoryService:
                 embedding=embedding,
                 session=session,
             )
+            item = MemoryItem(
+                id=str(episode.id),
+                content=summary,
+                importance=min(1.0, importance / 10),
+                category="episode",
+            )
             vector_store = getattr(self.ctx, "vector_store", None)
             if vector_store is not None and embedding:
-                try:
-                    await vector_store.upsert(
-                        f"rel:{relation_id}:episodes",
-                        MemoryItem(
-                            id=str(episode.id),
-                            content=summary,
-                            importance=min(1.0, importance / 10),
-                            category="episode",
-                        ),
-                        embedding,
-                    )
-                except Exception:  # noqa: BLE001
-                    pass
+                if session is None:
+                    try:
+                        await vector_store.upsert(f"rel:{relation_id}:episodes", item, embedding)
+                    except Exception:  # noqa: BLE001
+                        pass
+                else:
+                    # 事务提交后再写向量，避免数据库回滚留下孤儿向量
+                    deferred_vectors.append((relation_id, item, embedding))
             saved_episodes += 1
-        return {"facts": saved_facts, "episodes": saved_episodes, "skipped": skipped}
+        return {
+            "facts": saved_facts,
+            "episodes": saved_episodes,
+            "skipped": skipped,
+            "_vectors": deferred_vectors,
+        }
+
+    async def apply_vector_writes(self, writes) -> None:
+        vector_store = getattr(self.ctx, "vector_store", None)
+        if vector_store is None:
+            return
+        for relation_id, item, embedding in writes or []:
+            try:
+                await vector_store.upsert(f"rel:{relation_id}:episodes", item, embedding)
+            except Exception:  # noqa: BLE001 - 向量是派生索引
+                pass
 
     async def summarize_session(self, user_id: int, session_id: str) -> str | None:
         """把最近 40 条对话压成摘要；不足 8 条或 LLM 失败则跳过。"""

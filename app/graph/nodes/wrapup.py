@@ -209,14 +209,16 @@ async def persist_node(state: dict, ctx: GraphContext) -> dict:
         if reply:
             await uow.append_message(session_id, ChatMessage(role="assistant", content=reply))
         await uow.save_session(session_record)
+        vector_writes = []
         if relation is not None and (facts or episodes) and getattr(ctx, "memory", None) is not None:
-            await ctx.memory.remember(
+            memory_result = await ctx.memory.remember(
                 relation.id,
                 session_id,
                 facts=facts,
                 episodes=episodes,
                 session=uow.session,
             )
+            vector_writes = memory_result.pop("_vectors", [])
         if getattr(ctx, "memory", None) is not None:
             await ctx.memory.sync_relation_state(
                 user_id,
@@ -239,6 +241,8 @@ async def persist_node(state: dict, ctx: GraphContext) -> dict:
             },
         )
     result["turn_committed"] = True
+    if getattr(ctx, "memory", None) is not None and vector_writes:
+        await ctx.memory.apply_vector_writes(vector_writes)
 
     # ---- 6) 事务外：缓存、摘要、审计 ----
     try:
