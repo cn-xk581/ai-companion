@@ -202,3 +202,38 @@ async def test_meme_turn_uses_meme_mcp():
     )
     assert payload["status"] == "done"
     assert "meme.reply" in [t["skill"] for t in payload["result"]["tools"]]
+
+async def test_streaming_review_does_not_emit_draft_or_done_reply():
+    llm = StubLLM(draft="那我们今晚去开房吧，我等你。")
+    ctx = await make_ctx(llm)
+    service = await _service(ctx)
+    session = await service.create_session(None, 1)
+
+    events = []
+    async for event in service.stream(
+        session_id=session.session_id, user_id=1, user_input="晚上有空吗"
+    ):
+        events.append(event)
+    token_text = "".join(e.get("content", "") for e in events if e["type"] == "token")
+    done = events[-1]
+    assert done["status"] == "awaiting_review"
+    assert done["reply"] == ""
+    assert "开房" not in token_text, "复核草稿不得流给前端"
+    assert done["interrupt"]["draft"].startswith("那我们今晚")
+
+
+async def test_streaming_tokens_equal_final_reply():
+    llm = StubLLM(draft="在的，你说。")
+    ctx = await make_ctx(llm)
+    service = await _service(ctx)
+    session = await service.create_session(None, 1)
+
+    events = []
+    async for event in service.stream(
+        session_id=session.session_id, user_id=1, user_input="在吗"
+    ):
+        events.append(event)
+    token_text = "".join(e.get("content", "") for e in events if e["type"] == "token")
+    done = events[-1]
+    assert done["status"] == "done"
+    assert token_text == done["reply"]

@@ -14,6 +14,7 @@ const props = defineProps({
   voiceId: { type: String, default: '' },
   sessionId: { type: String, default: '' },
   autoSpeak: { type: Boolean, default: false },
+  typing: { type: Boolean, default: false },
 })
 
 const isMe = computed(() => props.role === 'user')
@@ -101,8 +102,11 @@ const time = computed(() => {
       <span v-else class="serif">{{ isMe ? '我' : (name || '柔').slice(0, 1) }}</span>
     </span>
     <div class="body">
-      <div class="bubble">
-        <span class="text">{{ content }}</span>
+      <div class="bubble" :class="{ 'bubble--typing': typing }">
+        <span v-if="typing" class="typing-dots" aria-label="正在输入">
+          <i></i><i></i><i></i>
+        </span>
+        <span v-else class="text">{{ content }}</span>
       </div>
       <div class="under">
         <time v-if="time" class="time num">{{ time }}</time>
@@ -242,6 +246,27 @@ const time = computed(() => {
   font-size: 10px;
   color: var(--text-3);
   white-space: nowrap;
+}
+.typing-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 34px;
+  height: 20px;
+}
+.typing-dots i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--paper-ink);
+  opacity: 0.15;
+  animation: typing-dot 1.2s infinite;
+}
+.typing-dots i:nth-child(2) { animation-delay: 0.18s; }
+.typing-dots i:nth-child(3) { animation-delay: 0.36s; }
+@keyframes typing-dot {
+  0%, 60%, 100% { opacity: 0.15; transform: translateY(0); }
+  30% { opacity: 0.95; transform: translateY(-2px); }
 }
 .speak-err {
   max-width: 220px;

@@ -29,7 +29,9 @@ const error = ref('')
 
 let streamCtrl = null
 
-const visibleMessages = computed(() => messages.value.filter((m) => m.role === 'user' || (m.content && m.content.trim())))
+const visibleMessages = computed(() =>
+  messages.value.filter((m) => m.role === 'user' || m.typing || (m.content && m.content.trim())),
+)
 
 const stage = computed(() => props.detail?.stage || 'stranger')
 const mood = computed(() => props.detail?.mood?.current_mood || 'neutral')
@@ -78,13 +80,14 @@ function autosize(ev) {
 let turnBubbles = []
 let turnText = ''
 
-function pushAssistant(initial = '', source = '') {
+function pushAssistant(initial = '', source = '', typing = false) {
   // 用 reactive 包一层：直接改原始对象不会触发渲染（Vue 3 只追踪代理）
   const bubble = reactive({
     role: 'assistant',
     content: initial,
     timestamp: '',
     failed: false,
+    typing,
     text: source,
   })
   messages.value.push(bubble)
@@ -102,9 +105,16 @@ function appendStreamChunk(chunk) {
   const pieces = String(chunk).split('\n')
   pieces.forEach((piece, idx) => {
     if (idx > 0) pushAssistant('', turnText)
-    currentBubble().content += piece
+    const bubble = currentBubble()
+    bubble.typing = false
+    bubble.content += piece
   })
   scrollToBottom()
+}
+
+function clearTurnBubbles() {
+  messages.value = messages.value.filter((m) => !turnBubbles.includes(m))
+  turnBubbles = []
 }
 
 function renderFinalReply(finalText) {
@@ -147,7 +157,7 @@ function send() {
   messages.value.push({ role: 'user', content: text, timestamp: new Date().toISOString() })
   turnText = text
   turnBubbles = []
-  pushAssistant('', text)
+  pushAssistant('', text, true)
   streaming.value = true
   scrollToBottom()
 
@@ -162,15 +172,20 @@ function send() {
     onDone: (payload) => {
       streamCtrl = null
       streaming.value = false
-      renderFinalReply(payload.reply || '')
+      if (payload.status === 'awaiting_review') {
+        clearTurnBubbles()
+        review.value = payload
+      } else {
+        renderFinalReply(payload.reply || '')
+      }
       lastTurnId.value = payload.turn_id || lastTurnId.value
-      if (payload.status === 'awaiting_review') review.value = payload
       emit('sent', payload)
       scrollToBottom()
     },
     onError: (err) => {
       streamCtrl = null
       streaming.value = false
+      currentBubble().typing = false
       currentBubble().failed = true
       error.value = err.message || '发送失败'
       if (!currentBubble().content) currentBubble().content = '（没发出去，点下面重试）'
@@ -191,9 +206,8 @@ async function decide({ decision, feedback }) {
   error.value = ''
   try {
     const payload = await api.resumeTurn(review.value.turn_id, decision, feedback)
-    const last = [...messages.value].reverse().find((m) => m.role === 'assistant')
-    if (last) last.content = payload.reply || last.content
     review.value = null
+    renderFinalReply(payload.reply || '')
     emit('sent', payload)
   } catch (e) {
     error.value = e.message || '复核失败'
@@ -275,6 +289,7 @@ onUnmounted(() => {
             :session-id="sessionId"
             :voice-id="voiceId"
             :auto-speak="autoGreeting && i === 0"
+            :typing="m.typing"
           />
           <button v-if="m.failed" class="retry" @click="retry(m)">重新发送</button>
         </template>
@@ -282,9 +297,6 @@ onUnmounted(() => {
 
       <ReviewGate v-if="review" :turn="review" :busy="reviewing" @decide="decide" />
 
-      <div v-if="streaming && messages[messages.length - 1]?.content === ''" class="typing" aria-live="polite">
-        <span></span><span></span><span></span>
-      </div>
     </div>
 
     <p v-if="error" class="error" @click="error = ''">{{ error }}</p>
@@ -411,38 +423,7 @@ onUnmounted(() => {
   font-size: var(--step-1);
   color: var(--text-2);
 }
-.typing {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 0 clamp(16px, 4vw, 34px) 4px 58px;
-  margin-bottom: 14px;
-}
-.typing span {
-  width: 3px;
-  height: 12px;
-  border-radius: 2px;
-  background: var(--accent);
-  opacity: 0.35;
-  animation: breath 1.05s var(--ease) infinite;
-}
-.typing span:nth-child(2) {
-  animation-delay: 0.16s;
-}
-.typing span:nth-child(3) {
-  animation-delay: 0.32s;
-}
-@keyframes breath {
-  0%,
-  100% {
-    opacity: 0.22;
-    transform: scaleY(0.7);
-  }
-  45% {
-    opacity: 1;
-    transform: scaleY(1);
-  }
-}
+
 .retry {
   display: block;
   margin: -8px 0 16px 56px;

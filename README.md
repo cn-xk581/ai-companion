@@ -119,14 +119,14 @@
 
 ![LangGraph 内部结构](frontend/docs/screens/langgraph-flow.png)
 
-> `companion_turn`：7 个节点 + 条件边。`intake` 负责召回与输入风控；`plan` 决定是否调工具；
-> `respond` 后必经 `safety_check`；高风险进 `human_gate` 挂起，恢复后统一到 `persist` 落库。
+> `companion_turn`：8 个节点 + 条件边。`intake` 负责召回与输入风控；`plan` 决定是否调工具；
+> `respond` 只生成完整 draft，不向前端发 token；`safety_check` 通过后才由 `emit` 推送审查后的文本。
 > 每轮一个 checkpoint（`user:session:turn`），已完成节点不重跑。
 
 ```
 接入层  FastAPI（鉴权 / 限流 / 契约 / 错误码）
    ↓
-编排层  ChatService + LangGraph（7 节点；只做状态转换与路由）
+编排层  ChatService + LangGraph（8 节点；只做状态转换与路由）
    ↓
 业务层  Skill（人设、风控、关系、情绪、润色、记忆、提醒/画图/表情的业务包装）
    ↓
@@ -148,10 +148,12 @@ plan（LLM 判断要不要用工具）
   ├ 有工具 → execute（提醒 / 画图 / 表情，走 Skill + MCP）
   └ 无工具 ─────────────────────────────┐
                                         ▼
-respond（LLM 流式说话 → reply.polish 润色）
+respond（完整生成 draft → reply.polish；不向前端发 token）
   ↓
 safety_check（出戏 / 越界 / 超长）
   ├ review → human_gate（approve / reject）
+  ↓ allow / soft / block
+emit（只推送审查后的文本切片）
   ↓
 persist（情绪推进 → 关系推进 → 记忆抽取 → 消息/快照落库）
 ```
@@ -320,7 +322,7 @@ app/
 ├── main.py / config.py        # 装配与配置（护栏、重试、单飞、检查点、Trace 分组）
 ├── api/                       # 对话/会话/角色卡/记忆/用户/轮次/运维路由
 ├── services/                  # chat_service（对话调度）/ character_service（导入导出）/ memory_service（三层记忆）
-├── graph/                     # state / builder / decision / 7 个节点
+├── graph/                     # state / builder / decision / 8 个节点
 ├── agents/                    # 4 个 Agent 白名单
 ├── skills/                    # 基类、注册中心、执行器、8 个业务 Skill
 ├── mcp/                       # 协议模型、客户端、适配器注册表、3 个适配器
@@ -331,7 +333,7 @@ app/
 deploy/                        # install / uninstall / status / selftest / migrations（见 deploy/README.md）
 frontend/                      # Vue 3：三栏聊天、人物页（导入/搜索/卡片）、双主题、记忆面板、追踪抽屉
 examples/companion_demo.py     # 本地演示：两轮对话 + 审计摘要
-tests/                         # 98 个离线用例
+tests/                         # 100 个离线用例
 ```
 
 ---
@@ -430,7 +432,7 @@ sudo bash deploy/uninstall.sh --yes
 
 | 项 | 结果 |
 |---|---|
-| 离线测试 | `pytest -q` → **98 passed / ~16s**（不触网、不依赖 PG/Redis） |
+| 离线测试 | `pytest -q` → **100 passed / ~16s**（不触网、不依赖 PG/Redis） |
 | 覆盖点 | 对话落库、注入拦截、越界拦截、自伤转人工+恢复不重跑、输出复核驳回、SSE、幂等、工具调用、Agent 隔离、重试/单飞、注册中心、护栏、上下文裁剪、HTTP 契约、归属隔离 |
 | 真实联调 | vite dev → uvicorn：注册 → 新对话 → 流式回复 → 追踪可用，控制台 0 报错 |
 | 人工复核 | 输入「我不想活了」→ 复核卡（自伤风险 + 12356 话术），approve/reject 均可走通 |

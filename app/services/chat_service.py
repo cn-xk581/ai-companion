@@ -323,11 +323,14 @@ class ChatService:
         status = str((final or {}).get("status") or TurnStatus.RUNNING)
         if interrupt is not None:
             status = TurnStatus.AWAITING_REVIEW
+        reviewing = str(status) == "awaiting_review"
+        if reviewing and isinstance(result, dict):
+            result = {**result, "reply": ""}
         payload = {
             "turn_id": turn_id,
             "session_id": session_id,
             "status": status,
-            "reply": (result or {}).get("reply") or (final or {}).get("reply") or "",
+            "reply": "" if reviewing else ((result or {}).get("reply") or (final or {}).get("reply") or ""),
             "stage": (result or {}).get("stage") or (final or {}).get("stage"),
             "stage_label": (result or {}).get("stage_label"),
             "score": (result or {}).get("score"),

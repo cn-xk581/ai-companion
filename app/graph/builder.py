@@ -1,4 +1,4 @@
-"""图装配：7 个节点 + 条件边 + 检查点。
+"""图装配：8 个节点 + 条件边 + 检查点。
 
 ```
 START
@@ -11,10 +11,12 @@ plan（LLM：这一轮要不要用工具）
   ├─ 有工具调用 ─► execute ──────────────────────────┐
   └─ 没有 ──────────────────────────────────────────┤
                                                     ▼
-respond（流式说话 + reply.polish 润色）
+respond（完整生成 draft + reply.polish；不推送原始 token）
   ↓
 safety_check（输出风控：出戏/越界/超长）
   ├─ 需人工复核 ─► human_gate（interrupt，approve/reject）
+  ↓ allow / soft / block
+emit（只推送审查后的文本切片）
   ↓
 persist（情绪/关系推进 + 记忆抽取 + 落库）→ END
 ```
@@ -27,6 +29,7 @@ from typing import Any
 from langgraph.graph import END, START, StateGraph
 
 from app.graph.context import GraphContext
+from app.graph.nodes.emit import emit_node
 from app.graph.nodes.reply import respond_node, safety_check_node
 from app.graph.nodes.turn import execute_node, intake_node, plan_node
 from app.graph.nodes.wrapup import human_gate_node, persist_node
@@ -38,6 +41,7 @@ EXECUTE = "execute"
 RESPOND = "respond"
 SAFETY = "safety_check"
 HUMAN = "human_gate"
+EMIT = "emit"
 PERSIST = "persist"
 
 NODE_LABELS = {
@@ -46,6 +50,7 @@ NODE_LABELS = {
     EXECUTE: "执行提醒/画图/表情",
     RESPOND: "组织回复",
     SAFETY: "输出安全检查",
+    EMIT: "推送安全文本",
     HUMAN: "等待人工复核",
     PERSIST: "更新关系与记忆",
 }
@@ -67,7 +72,7 @@ def _route_after_plan(state: dict, ctx: GraphContext) -> str:
 def _route_after_safety(state: dict, ctx: GraphContext) -> str:
     if state.get("status") == STATUS_AWAITING_REVIEW:
         return HUMAN
-    return PERSIST
+    return EMIT
 
 
 def build_graph(ctx: GraphContext, checkpointer: Any = None, interrupt_after: list[str] | None = None):
@@ -79,6 +84,7 @@ def build_graph(ctx: GraphContext, checkpointer: Any = None, interrupt_after: li
     g.add_node(EXECUTE, partial(execute_node, ctx=ctx))
     g.add_node(RESPOND, partial(respond_node, ctx=ctx))
     g.add_node(SAFETY, partial(safety_check_node, ctx=ctx))
+    g.add_node(EMIT, partial(emit_node, ctx=ctx))
     g.add_node(HUMAN, partial(human_gate_node, ctx=ctx))
     g.add_node(PERSIST, partial(persist_node, ctx=ctx))
 
@@ -94,9 +100,10 @@ def build_graph(ctx: GraphContext, checkpointer: Any = None, interrupt_after: li
     g.add_edge(EXECUTE, RESPOND)
     g.add_edge(RESPOND, SAFETY)
     g.add_conditional_edges(
-        SAFETY, partial(_route_after_safety, ctx=ctx), {HUMAN: HUMAN, PERSIST: PERSIST}
+        SAFETY, partial(_route_after_safety, ctx=ctx), {HUMAN: HUMAN, EMIT: EMIT}
     )
-    g.add_edge(HUMAN, PERSIST)
+    g.add_edge(HUMAN, EMIT)
+    g.add_edge(EMIT, PERSIST)
     g.add_edge(PERSIST, END)
 
     return g.compile(
@@ -117,8 +124,9 @@ def topology() -> dict[str, Any]:
             [EXECUTE, RESPOND],
             [RESPOND, SAFETY],
             [SAFETY, HUMAN],
-            [SAFETY, PERSIST],
-            [HUMAN, PERSIST],
+            [SAFETY, EMIT],
+            [HUMAN, EMIT],
+            [EMIT, PERSIST],
             [PERSIST, END],
         ],
     }

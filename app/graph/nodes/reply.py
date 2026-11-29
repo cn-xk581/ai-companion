@@ -1,9 +1,7 @@
-"""节点 4-5：respond（流式说话 + 业务润色）与 safety_check（输出风控）。"""
+"""节点 4-5：respond（完整生成 + 业务润色）与 safety_check（输出风控）。"""
 from __future__ import annotations
 
 import logging
-
-from langgraph.config import get_stream_writer
 
 from app.agents.registry import INTAKE_AGENT, REPLIER_AGENT
 from app.core.tracing import Tracer
@@ -48,7 +46,6 @@ async def respond_node(state: dict, ctx: GraphContext) -> dict:
     history = list(state.get("history") or [])[-ctx.settings.history_window :]
     messages = build_reply_messages(system=system, history=history, user_input=state["user_input"])
 
-    writer = get_stream_writer()
     parts: list[str] = []
     try:
         async with tracer.span(
@@ -66,7 +63,6 @@ async def respond_node(state: dict, ctx: GraphContext) -> dict:
                 max_tokens=REPLIER_AGENT.max_output_tokens,
             ):
                 parts.append(token)
-                writer({"type": "token", "content": token})
             box.update({"response_preview": "".join(parts)})
         tracer.record_llm({}, model=getattr(ctx.llm, "model", ""))
         draft = "".join(parts).strip()
@@ -74,8 +70,6 @@ async def respond_node(state: dict, ctx: GraphContext) -> dict:
         logger.warning("[respond] 流式生成失败：%s", exc)
         draft = stream_failure_fallback(exc)
         updates["warnings"].append("回复生成失败，已给兜底话术")
-        if not parts:
-            writer({"type": "token", "content": draft})
         await tracer.decision("respond.failed", error=str(exc)[:160])
 
     updates["llm_calls"] += 1
