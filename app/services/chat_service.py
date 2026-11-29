@@ -22,6 +22,7 @@ from app.core.loopguard import new_guard
 from app.domain.companion import ChatMessage, MoodState, Persona, RelationshipStage, TurnStatus
 from app.graph.context import GraphContext
 from app.graph.nodes.wrapup import SAFE_REPLY
+from app.services.character_access import can_chat
 from sqlalchemy.exc import IntegrityError
 
 from app.storage.postgres import SessionRecord
@@ -42,10 +43,25 @@ class TurnNotFoundError(Exception):
 
 
 class ChatService:
-    def __init__(self, ctx: GraphContext, graph, checkpointer_desc: dict[str, Any]) -> None:
+    def __init__(
+        self,
+        ctx: GraphContext,
+        graph,
+        checkpointer_desc: dict[str, Any],
+        character_store=None,
+    ) -> None:
         self.ctx = ctx
         self.graph = graph
         self.checkpointer_desc = checkpointer_desc
+        self.character_store = character_store
+
+    async def _ensure_character_available(self, record: SessionRecord, user_id: str) -> None:
+        """每轮都校验角色是否仍可对话：下架/转私有/删除后旧会话也不能继续。"""
+        if not record.character_id or self.character_store is None:
+            return
+        char = await self.character_store.get(record.character_id)
+        if char is None or not can_chat(char, int(user_id)):
+            raise PermissionError("角色已不可用")
 
     # ---------------- 会话 ----------------
 
@@ -157,6 +173,8 @@ class ChatService:
         user_input: str,
         client_msg_id: str | None = None,
     ) -> dict[str, Any]:
+        record = await self.require_session(session_id, user_id)
+        await self._ensure_character_available(record, user_id)
         cached = await self._cached(session_id, client_msg_id)
         if cached is not None:
             return cached
@@ -176,6 +194,8 @@ class ChatService:
         client_msg_id: str | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
         """SSE 事件流：meta → token* → (done | error)。"""
+        record = await self.require_session(session_id, user_id)
+        await self._ensure_character_available(record, user_id)
         cached = await self._cached(session_id, client_msg_id)
         if cached is not None:
             yield {"type": "done", **cached}
@@ -229,6 +249,8 @@ class ChatService:
     ) -> dict[str, Any]:
         record = await self._require_turn(turn_id, user_id)
         session_id = str(record["session_id"])
+        session = await self.require_session(session_id, user_id)
+        await self._ensure_character_available(session, user_id)
         self.ctx.start_tracer(turn_id)
         final = await self.graph.ainvoke(
             Command(resume={"decision": decision, "feedback": feedback, "by": by}),

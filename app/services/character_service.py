@@ -17,8 +17,10 @@ from app.domain.character_card import (
 from sqlalchemy.exc import IntegrityError
 
 from app.domain.companion import ChatMessage, Persona
+from app.services.character_access import CharacterAccess
 from app.storage.character_store import (
     STATUS_ONLINE,
+    VIS_LINK,
     VIS_PRIVATE,
     CharacterRecord,
     CharacterStore,
@@ -32,6 +34,7 @@ class CharacterService:
     def __init__(self, ctx, store: CharacterStore, storage, chat_service) -> None:
         self.ctx = ctx
         self.store = store
+        self.access = CharacterAccess(store)
         self.storage = storage
         self.chat = chat_service
 
@@ -207,22 +210,17 @@ class CharacterService:
         return [c for c in rows if c.import_source != "preset"]
 
     async def search(self, user_id: int, query: str, limit: int = 20) -> list[dict[str, Any]]:
-        rows = await self.store.search(query, limit=min(max(limit, 1), 50))
+        rows = await self.store.search(query, user_id, limit=min(max(limit, 1), 50))
         return [
             {**c.public(), "is_mine": c.creator_id == user_id}
             for c in rows
         ]
 
     async def require_owned(self, user_id: int, character_id: int) -> CharacterRecord:
-        char = await self.store.get(character_id)
-        if char is None:
-            raise LookupError("角色不存在")
-        if char.creator_id != user_id:
-            raise PermissionError("只能操作自己导入的角色")
-        return char
+        return await self.access.require_edit(user_id, character_id)
 
-    async def detail(self, user_id: int, character_id: int) -> dict[str, Any]:
-        char = await self.require_owned(user_id, character_id)
+    async def detail(self, user_id: int, character_id: int, is_admin: bool = False) -> dict[str, Any]:
+        char = await self.access.require_view(user_id, character_id, is_admin)
         version = await self.store.get_current_version(char.id)
         lorebook = await self.store.get_lorebook(char.id)
         media = await self.store.list_media(char.id)
@@ -235,8 +233,10 @@ class CharacterService:
 
     # ---------------- 导出 ----------------
 
-    async def export_json(self, user_id: int, character_id: int) -> dict[str, Any]:
-        char = await self.require_owned(user_id, character_id)
+    async def export_json(
+        self, user_id: int, character_id: int, is_admin: bool = False
+    ) -> dict[str, Any]:
+        char = await self.access.require_export(user_id, character_id, is_admin)
         version = await self.store.get_current_version(char.id)
         if version is None:
             raise LookupError("角色没有可用版本")
@@ -250,12 +250,14 @@ class CharacterService:
             nickname=char.nickname,
         )
 
-    async def export_png(self, user_id: int, character_id: int) -> tuple[bytes, str]:
-        char = await self.require_owned(user_id, character_id)
+    async def export_png(
+        self, user_id: int, character_id: int, is_admin: bool = False
+    ) -> tuple[bytes, str]:
+        char = await self.access.require_export(user_id, character_id, is_admin)
         version = await self.store.get_current_version(char.id)
         if version is None:
             raise LookupError("角色没有可用版本")
-        card = await self.export_json(user_id, character_id)
+        card = await self.export_json(user_id, character_id, is_admin)
         base_png = None
         if version.card_file_key:
             try:
@@ -270,7 +272,11 @@ class CharacterService:
 
     # ---------------- 会话 ----------------
 
-    async def create_session(self, user_id: int, character_id: int) -> dict[str, Any]:
+    async def create_session(
+        self, user_id: int, character_id: int, is_admin: bool = False
+    ) -> dict[str, Any]:
+        # 先做授权：避免私有角色通过旧会话/ID 被复用
+        char = await self.access.require_chat(user_id, character_id)
         # 一个用户 × 一个角色只保留一段对话；已存在就返回旧会话
         for existing in await self.ctx.repo.list_sessions_by_user(user_id):
             if existing.character_id == character_id:
@@ -282,9 +288,6 @@ class CharacterService:
                     "greeting": "",
                     "reused": True,
                 }
-        char = await self.store.get(character_id)
-        if char is None or char.status != STATUS_ONLINE:
-            raise LookupError("角色不存在或已下架")
         version = await self.store.get_current_version(char.id)
         if version is None:
             raise LookupError("角色没有可用版本")
@@ -333,9 +336,9 @@ class CharacterService:
             raise PermissionError("无权操作该会话")
         if not record.character_id:
             raise LookupError("该会话没有绑定角色")
-        char = await self.store.get(record.character_id)
-        version = await self.store.get_current_version(record.character_id) if char else None
-        if char is None or version is None:
+        char = await self.access.require_chat(user_id, record.character_id)
+        version = await self.store.get_current_version(record.character_id)
+        if version is None:
             raise LookupError("角色已不可用")
         record.persona = _persona_from_card(version, char)
         record.character_version_id = version.id
@@ -349,6 +352,8 @@ class CharacterService:
 
     async def update_meta(self, user_id: int, character_id: int, fields: dict[str, Any]) -> CharacterRecord:
         await self.require_owned(user_id, character_id)
+        if fields.get("visibility") == VIS_LINK:
+            raise ValueError("link 可见性暂未开放，请使用公开或私有")
         allowed = {
             k: v
             for k, v in fields.items()

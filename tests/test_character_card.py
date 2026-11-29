@@ -152,7 +152,7 @@ def test_only_creator_can_export():
         denied = client.get(
             f"/api/v1/characters/{cid}/export.json", headers=_headers(other["access_token"])
         )
-        assert denied.status_code == 403
+        assert denied.status_code == 404, "私有角色不暴露存在性"
 def test_edit_creates_new_version_and_session_can_sync():
     with _client() as client:
         body = _register(client)
@@ -206,6 +206,12 @@ def test_search_by_name_and_tag_and_start_chat():
             headers=_headers(owner["access_token"]),
         )
         cid = imported.json()["character"]["character_id"]
+        published = client.put(
+            f"/api/v1/characters/{cid}",
+            json={"visibility": 1},
+            headers=_headers(owner["access_token"]),
+        )
+        assert published.status_code == 200, published.text
 
         by_name = client.get(
             "/api/v1/characters/search", params={"q": "夷光"}, headers=_headers(searcher["access_token"])
@@ -411,7 +417,7 @@ def test_voice_config_and_speech_cache():
             json={"base_voice_id": "female-yujie"},
             headers=_headers(other["access_token"]),
         )
-        assert denied.status_code == 403
+        assert denied.status_code == 404, "私有角色不暴露存在性"
 
 def test_one_session_per_character_and_preset():
     with _client() as client:
@@ -432,8 +438,8 @@ def test_one_session_per_character_and_preset():
         other = _register(client)
         other_session = client.post(
             f"/api/v1/characters/{cid}/sessions", headers=_headers(other["access_token"])
-        ).json()
-        assert other_session["session_id"] != first["session_id"]
+        )
+        assert other_session.status_code == 404, "私有角色不能被其他人开会话"
 
         preset1 = client.post(
             "/api/v1/sessions",
@@ -507,3 +513,118 @@ def test_preset_session_binds_character_and_has_memory():
 
         mine = client.get("/api/v1/characters/mine", headers=headers).json()["characters"]
         assert not any(c["character_id"] == first.json()["character_id"] for c in mine)
+
+def test_private_character_visibility_is_enforced_everywhere():
+    with _client() as client:
+        owner = _register(client)
+        other = _register(client)
+        imported = client.post(
+            "/api/v1/characters/import",
+            files={"file": ("card.json", FIXTURE.read_bytes(), "application/json")},
+            headers=_headers(owner["access_token"]),
+        )
+        cid = imported.json()["character"]["character_id"]
+
+        # 私有：别人搜不到、看不到、开不了会话、导不出
+        found = client.get(
+            "/api/v1/characters/search", params={"q": "夷光"}, headers=_headers(other["access_token"])
+        ).json()["characters"]
+        assert not any(c["character_id"] == cid for c in found)
+        assert client.get(
+            f"/api/v1/characters/{cid}", headers=_headers(other["access_token"])
+        ).status_code == 404
+        assert client.post(
+            f"/api/v1/characters/{cid}/sessions", headers=_headers(other["access_token"])
+        ).status_code == 404
+        assert client.get(
+            f"/api/v1/characters/{cid}/export.json", headers=_headers(other["access_token"])
+        ).status_code == 404
+
+        # 公开：可看、可聊，但仍不可编辑/导出
+        pub = client.put(
+            f"/api/v1/characters/{cid}",
+            json={"visibility": 1},
+            headers=_headers(owner["access_token"]),
+        )
+        assert pub.status_code == 200, pub.text
+        found = client.get(
+            "/api/v1/characters/search", params={"q": "夷光"}, headers=_headers(other["access_token"])
+        ).json()["characters"]
+        assert any(c["character_id"] == cid for c in found)
+        assert client.get(
+            f"/api/v1/characters/{cid}", headers=_headers(other["access_token"])
+        ).status_code == 200
+        started = client.post(
+            f"/api/v1/characters/{cid}/sessions", headers=_headers(other["access_token"])
+        )
+        assert started.status_code == 200, started.text
+        assert client.get(
+            f"/api/v1/characters/{cid}/export.json", headers=_headers(other["access_token"])
+        ).status_code == 403
+        assert client.put(
+            f"/api/v1/characters/{cid}",
+            json={"name": "别人的角色"},
+            headers=_headers(other["access_token"]),
+        ).status_code == 403
+
+        # link 暂未开放
+        assert client.put(
+            f"/api/v1/characters/{cid}",
+            json={"visibility": 3},
+            headers=_headers(owner["access_token"]),
+        ).status_code == 400
+
+
+def test_private_to_private_revokes_existing_chat_session():
+    with _client() as client:
+        owner = _register(client)
+        other = _register(client)
+        imported = client.post(
+            "/api/v1/characters/import",
+            files={"file": ("card.json", FIXTURE.read_bytes(), "application/json")},
+            headers=_headers(owner["access_token"]),
+        )
+        cid = imported.json()["character"]["character_id"]
+        client.put(
+            f"/api/v1/characters/{cid}",
+            json={"visibility": 1},
+            headers=_headers(owner["access_token"]),
+        )
+        started = client.post(
+            f"/api/v1/characters/{cid}/sessions", headers=_headers(other["access_token"])
+        )
+        assert started.status_code == 200, started.text
+        sid = started.json()["session_id"]
+
+        client.put(
+            f"/api/v1/characters/{cid}",
+            json={"visibility": 2},
+            headers=_headers(owner["access_token"]),
+        )
+        blocked = client.post(
+            "/api/v1/chat",
+            json={"session_id": sid, "user_input": "还在吗"},
+            headers=_headers(other["access_token"]),
+        )
+        assert blocked.status_code == 403, blocked.text
+
+
+def test_admin_can_view_private_but_cannot_export_it():
+    import asyncio
+
+    with _client() as client:
+        owner = _register(client)
+        admin = _register(client)
+        imported = client.post(
+            "/api/v1/characters/import",
+            files={"file": ("card.json", FIXTURE.read_bytes(), "application/json")},
+            headers=_headers(owner["access_token"]),
+        )
+        cid = imported.json()["character"]["character_id"]
+        asyncio.run(app.state.ctx.repo.update_user(admin["user"]["user_id"], is_admin=True))
+        admin_headers = _headers(admin["access_token"])
+
+        assert client.get(f"/api/v1/characters/{cid}", headers=admin_headers).status_code == 200
+        assert client.get(
+            f"/api/v1/characters/{cid}/export.json", headers=admin_headers
+        ).status_code == 403

@@ -163,9 +163,10 @@ async def lifespan(app: FastAPI):
         graph = build_graph(ctx, checkpoint.saver)
         app.state.ctx = ctx
         app.state.graph = graph
-        app.state.chat = ChatService(ctx, graph, checkpoint.describe())
-
         app.state.characters = create_character_store(repo)
+        app.state.chat = ChatService(
+            ctx, graph, checkpoint.describe(), character_store=app.state.characters
+        )
         app.state.storage = create_storage(settings)
         app.state.character_service = CharacterService(
             ctx, app.state.characters, app.state.storage, app.state.chat

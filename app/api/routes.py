@@ -98,6 +98,8 @@ async def chat(req: ChatRequest, request: Request, user: AuthUser = Depends(get_
         )
     except SessionOwnershipError as exc:
         raise HTTPException(status_code=403, detail=str(exc))
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
     return ChatResponse(**payload)
 
 
@@ -274,6 +276,8 @@ async def resume_turn(
     except TurnNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
     except SessionOwnershipError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+    except PermissionError as exc:
         raise HTTPException(status_code=403, detail=str(exc))
     return ChatResponse(**payload)
 

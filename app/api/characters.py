@@ -40,6 +40,8 @@ def _map_error(exc: Exception) -> HTTPException:
         return HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc))
     if isinstance(exc, PermissionError):
         return HTTPException(status.HTTP_403_FORBIDDEN, detail=str(exc))
+    if isinstance(exc, ValueError):
+        return HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc))
     if isinstance(exc, LookupError):
         return HTTPException(status.HTTP_404_NOT_FOUND, detail=str(exc))
     return HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(exc))
@@ -119,7 +121,7 @@ async def character_detail(
 ):
     service = _service(request)
     try:
-        return await service.detail(user.user_id, character_id)
+        return await service.detail(user.user_id, character_id, user.is_admin)
     except Exception as exc:  # noqa: BLE001
         raise _map_error(exc)
 
@@ -130,7 +132,7 @@ async def export_json(
 ):
     service = _service(request)
     try:
-        card = await service.export_json(user.user_id, character_id)
+        card = await service.export_json(user.user_id, character_id, user.is_admin)
     except Exception as exc:  # noqa: BLE001
         raise _map_error(exc)
     name = f"{(card.get('data') or {}).get('name') or 'character'}.json"
@@ -146,7 +148,7 @@ async def export_png(
 ):
     service = _service(request)
     try:
-        data, filename = await service.export_png(user.user_id, character_id)
+        data, filename = await service.export_png(user.user_id, character_id, user.is_admin)
     except Exception as exc:  # noqa: BLE001
         raise _map_error(exc)
     return Response(
@@ -162,7 +164,7 @@ async def create_session(
 ):
     service = _service(request)
     try:
-        return await service.create_session(user.user_id, character_id)
+        return await service.create_session(user.user_id, character_id, user.is_admin)
     except Exception as exc:  # noqa: BLE001
         raise _map_error(exc)
 

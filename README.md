@@ -218,7 +218,7 @@ L3 会话记忆      session_summaries    这段对话的滚动摘要 + 未完�
 - 导入 PNG（tEXt `ccv3`/`chara`）或 JSON（V1/V2/V3），**raw_card 原样保留**，未知字段不丢；
 - 世界书按 SillyTavern 字段落表，导出时拼回 `character_book`；
 - 头像自动抽内嵌图压成 256 webp；原始 PNG 存对象存储（本地 / S3 兼容），导出时重写 `ccv3`+`chara`；
-- 搜索按名字/昵称/标签，搜到即可开聊；导出/删除只允许 `creator_id` 本人。
+- 搜索按名字/昵称/标签：公开角色可搜、可看、可聊；私有角色只对本人可见。导出/编辑/删除只允许 `creator_id` 本人。
 
 ### 会话
 
@@ -333,7 +333,7 @@ app/
 deploy/                        # install / uninstall / status / selftest / migrations（见 deploy/README.md）
 frontend/                      # Vue 3：三栏聊天、人物页（导入/搜索/卡片）、双主题、记忆面板、追踪抽屉
 examples/companion_demo.py     # 本地演示：两轮对话 + 审计摘要
-tests/                         # 100 个离线用例
+tests/                         # 103 个离线用例
 ```
 
 ---
@@ -354,7 +354,7 @@ tests/                         # 100 个离线用例
 | POST | `/api/v1/users/me/avatar` | 上传头像（jpg/png ≤2MB → 512×512 webp） |
 | POST | `/api/v1/characters/import` | 导入角色卡（PNG / JSON，V1/V2/V3） |
 | GET | `/api/v1/characters/mine` | 我的角色（按 creator_id） |
-| GET | `/api/v1/characters/search?q=` | 按名字/昵称/标签搜索（不公开列表，搜到可直接开聊） |
+| GET | `/api/v1/characters/search?q=` | 按名字/昵称/标签搜索；只返回公开角色 + 自己的角色 |
 | GET | `/api/v1/characters/{id}` | 角色详情（人设/世界书/资源） |
 | GET | `/api/v1/characters/{id}/export.json` | 导出 JSON 卡（仅创作者） |
 | GET | `/api/v1/characters/{id}/export.png` | 导出 PNG 卡（内嵌 ccv3/chara） |
@@ -432,7 +432,7 @@ sudo bash deploy/uninstall.sh --yes
 
 | 项 | 结果 |
 |---|---|
-| 离线测试 | `pytest -q` → **100 passed / ~16s**（不触网、不依赖 PG/Redis） |
+| 离线测试 | `pytest -q` → **103 passed / ~15s**（不触网、不依赖 PG/Redis） |
 | 覆盖点 | 对话落库、注入拦截、越界拦截、自伤转人工+恢复不重跑、输出复核驳回、SSE、幂等、工具调用、Agent 隔离、重试/单飞、注册中心、护栏、上下文裁剪、HTTP 契约、归属隔离 |
 | 真实联调 | vite dev → uvicorn：注册 → 新对话 → 流式回复 → 追踪可用，控制台 0 报错 |
 | 人工复核 | 输入「我不想活了」→ 复核卡（自伤风险 + 12356 话术），approve/reject 均可走通 |

@@ -31,11 +31,24 @@ def _service(request: Request):
     return request.app.state.voice_service
 
 
-async def _require_character(request: Request, character_id: int):
-    char = await request.app.state.characters.get(character_id)
-    if char is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="角色不存在")
-    return char
+async def _require_view(request: Request, user: AuthUser, character_id: int):
+    try:
+        return await request.app.state.character_service.access.require_view(
+            user.user_id, character_id, user.is_admin
+        )
+    except LookupError as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail=str(exc))
+
+
+async def _require_edit(request: Request, user: AuthUser, character_id: int):
+    try:
+        return await request.app.state.character_service.access.require_edit(
+            user.user_id, character_id
+        )
+    except LookupError as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail=str(exc))
+    except PermissionError as exc:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, detail=str(exc))
 
 
 @router.get("/tts/status")
@@ -57,7 +70,7 @@ async def tts_status(request: Request, user: AuthUser = Depends(get_current_user
 async def get_voice(
     character_id: int, request: Request, user: AuthUser = Depends(get_current_user)
 ):
-    await _require_character(request, character_id)
+    await _require_view(request, user, character_id)
     record = await _service(request).get_voice(character_id)
     return {
         "character_id": character_id,
@@ -76,10 +89,13 @@ async def update_voice(
     request: Request,
     user: AuthUser = Depends(get_current_user),
 ):
+    await _require_edit(request, user, character_id)
     try:
         record = await _service(request).update_voice(
             user.user_id, character_id, base_voice_id=body.base_voice_id, params=body.params
         )
+    except LookupError as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail=str(exc))
     except PermissionError as exc:
         raise HTTPException(status.HTTP_403_FORBIDDEN, detail=str(exc))
     except ValueError as exc:
@@ -95,7 +111,7 @@ async def preview_voice(
     user: AuthUser = Depends(get_current_user),
 ):
     service = _service(request)
-    await service.characters.require_owned(user.user_id, character_id)
+    await _require_edit(request, user, character_id)
     try:
         return await service.synthesize(
             text=body.text, user_id=user.user_id, character_id=character_id
@@ -114,7 +130,7 @@ async def synthesize(
 ):
     service = _service(request)
     if body.character_id:
-        await _require_character(request, body.character_id)
+        await _require_view(request, user, body.character_id)
     try:
         return await service.synthesize(
             text=body.text,

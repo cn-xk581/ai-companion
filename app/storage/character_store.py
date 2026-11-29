@@ -112,7 +112,7 @@ class CharacterStore(ABC):
     async def get_by_preset(self, creator_id: int, preset_id: str) -> CharacterRecord | None: ...
 
     @abstractmethod
-    async def search(self, query: str, limit: int = 20) -> list[CharacterRecord]: ...
+    async def search(self, query: str, viewer_id: int, limit: int = 20) -> list[CharacterRecord]: ...
 
     @abstractmethod
     async def update(self, character_id: int, **fields: Any) -> CharacterRecord | None: ...
@@ -203,7 +203,7 @@ class InMemoryCharacterStore(CharacterStore):
                 return char
         return None
 
-    async def search(self, query: str, limit: int = 20) -> list[CharacterRecord]:
+    async def search(self, query: str, viewer_id: int, limit: int = 20) -> list[CharacterRecord]:
         q = (query or "").strip().lower()
         if not q:
             return []
@@ -211,6 +211,7 @@ class InMemoryCharacterStore(CharacterStore):
             c
             for c in self._chars.values()
             if c.status == STATUS_ONLINE
+            and (c.creator_id == int(viewer_id) or c.visibility == VIS_PUBLIC)
             and (
                 q in (c.name or "").lower()
                 or q in (c.nickname or "").lower()
@@ -492,7 +493,7 @@ class PostgresCharacterStore(CharacterStore):
             ).scalar_one_or_none()
         return _char(row) if row else None
 
-    async def search(self, query: str, limit: int = 20) -> list[CharacterRecord]:
+    async def search(self, query: str, viewer_id: int, limit: int = 20) -> list[CharacterRecord]:
         q = (query or "").strip()
         if not q:
             return []
@@ -504,6 +505,10 @@ class PostgresCharacterStore(CharacterStore):
                     .where(
                         CharacterRow.deleted_at.is_(None),
                         CharacterRow.status == STATUS_ONLINE,
+                        or_(
+                            CharacterRow.creator_id == int(viewer_id),
+                            CharacterRow.visibility == VIS_PUBLIC,
+                        ),
                         or_(
                             CharacterRow.name.ilike(pattern),
                             CharacterRow.nickname.ilike(pattern),
