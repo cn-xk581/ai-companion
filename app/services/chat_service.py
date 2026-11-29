@@ -308,7 +308,9 @@ class ChatService:
         self, session_id: str, user_id: str, user_input: str, client_msg_id: str | None
     ) -> dict[str, Any]:
         record = await self.require_session(session_id, user_id)
-        history = await self.ctx.repo.recent_messages(session_id, self.ctx.settings.history_window)
+        history = await self.ctx.repo.recent_messages(
+            session_id, max(self.ctx.settings.history_window, 40)
+        )
         return {
             "turn_id": uuid.uuid4().hex,
             "session_id": session_id,

@@ -348,7 +348,7 @@ app/
 deploy/                        # install / uninstall / status / selftest / migrations（见 deploy/README.md）
 frontend/                      # Vue 3：三栏聊天、人物页（导入/搜索/卡片）、双主题、记忆面板、追踪抽屉
 examples/companion_demo.py     # 本地演示：两轮对话 + 审计摘要
-tests/                         # 114 个离线用例
+tests/                         # 116 个离线用例
 ```
 
 ---
@@ -447,7 +447,7 @@ sudo bash deploy/uninstall.sh --yes
 
 | 项 | 结果 |
 |---|---|
-| 离线测试 | `pytest -q` → **114 passed / ~18s**（不触网、不依赖 PG/Redis） |
+| 离线测试 | `pytest -q` → **116 passed / ~18s**（不触网、不依赖 PG/Redis） |
 | 覆盖点 | 对话落库、注入拦截、越界拦截、自伤转人工+恢复不重跑、输出复核驳回、SSE、幂等、工具调用、Agent 隔离、重试/单飞、注册中心、护栏、上下文裁剪、HTTP 契约、归属隔离 |
 | 真实联调 | vite dev → uvicorn：注册 → 新对话 → 流式回复 → 追踪可用，控制台 0 报错 |
 | 人工复核 | 输入「我不想活了」→ 复核卡（自伤风险 + 12356 话术），approve/reject 均可走通 |

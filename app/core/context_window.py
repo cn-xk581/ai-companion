@@ -145,6 +145,115 @@ class ContextBuilder:
         }
         return messages, stats
 
+    def assemble_chat(
+        self,
+        *,
+        system: str,
+        user_input: str,
+        memories: list[str] | None = None,
+        summary: str = "",
+        history: list[dict[str, str]] | None = None,
+        tool_text: str = "",
+        reserve_tokens: int = 0,
+    ) -> tuple[list[dict[str, str]], dict[str, Any]]:
+        """主回复链路的唯一上下文入口：返回原生 role 消息 + 预算统计。"""
+        policy = self.policy
+        budget = policy.budget
+        reserve = max(0, min(int(reserve_tokens), budget // 2))
+        available = max(1, budget - reserve)
+        reasons: list[str] = []
+        system_tokens = estimate_tokens(system)
+        input_tokens = estimate_tokens(user_input)
+        used = system_tokens + input_tokens
+        if used > available:
+            overflow = used - available
+            user_input = _clip(user_input, max(40, len(user_input) - overflow * 2))
+            reasons.append(f"用户输入超预算，截断约 {overflow} tokens")
+            input_tokens = estimate_tokens(user_input)
+            used = system_tokens + input_tokens
+
+        memory_lines: list[str] = []
+        memory_tokens = 0
+        for mem in memories or []:
+            line = f"- {_clip(mem, 160)}"
+            cost = estimate_tokens(line)
+            if used + cost > available * 0.65:
+                reasons.append("长期记忆超出预算，剩余条目未注入")
+                break
+            memory_lines.append(line)
+            memory_tokens += cost
+            used += cost
+
+        summary_tokens = 0
+        use_summary = bool(summary.strip())
+        if use_summary:
+            clipped = _clip(summary, policy.summary_max_chars)
+            cost = estimate_tokens(clipped)
+            if used + cost > available * 0.8:
+                reasons.append("会话摘要超出预算，已截断")
+                clipped = _clip(clipped, max(80, len(clipped) // 2))
+                cost = estimate_tokens(clipped)
+            if used + cost <= available:
+                summary = clipped
+                summary_tokens = cost
+                used += cost
+            else:
+                use_summary = False
+                reasons.append("会话摘要无法放入预算，已丢弃")
+
+        recent: list[dict[str, str]] = []
+        history_tokens = 0
+        for item in reversed(history or []):
+            content = str(item.get("content") or "").strip()
+            if not content:
+                continue
+            role = "user" if item.get("role") == "user" else "assistant"
+            cost = estimate_tokens(content)
+            if used + cost > available * 0.9 and recent:
+                reasons.append("历史消息超出预算，更早消息未注入")
+                break
+            if used + cost > available:
+                content = _clip(content, max(40, len(content) // 2))
+                cost = estimate_tokens(content)
+                reasons.append("单条历史消息超预算，已截断")
+            recent.append({"role": role, "content": content})
+            history_tokens += cost
+            used += cost
+            if len(recent) >= policy.keep_recent:
+                reasons.append("达到 keep_recent 上限，更早历史未注入")
+                break
+        recent.reverse()
+
+        messages: list[dict[str, str]] = [{"role": "system", "content": system}]
+        if memory_lines:
+            messages.append(
+                {"role": "system", "content": "【长期记忆】\n" + "\n".join(memory_lines)}
+            )
+        if use_summary:
+            messages.append({"role": "system", "content": "【更早的对话摘要】\n" + summary})
+        messages.extend(recent)
+        messages.append({"role": "user", "content": user_input})
+
+        dropped = max(0, len(history or []) - len(recent))
+        stats = {
+            "budget": budget,
+            "reserve": reserve,
+            "available": available,
+            "estimated_input_tokens": used,
+            "system_tokens": system_tokens,
+            "input_tokens": input_tokens,
+            "memory_tokens": memory_tokens,
+            "summary_tokens": summary_tokens,
+            "history_tokens": history_tokens,
+            "tool_tokens": estimate_tokens(tool_text),
+            "memories_used": len(memory_lines),
+            "history_used": len(recent),
+            "history_dropped": dropped,
+            "summary_used": use_summary,
+            "reasons": reasons,
+        }
+        return messages, stats
+
     def _take_recent(self, history: list[dict[str, str]], remaining: int) -> tuple[list[str], int]:
         """由近及远取历史，剩余预算用完即停；返回 (行, 被丢弃条数)。"""
         lines: list[str] = []

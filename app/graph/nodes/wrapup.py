@@ -227,6 +227,7 @@ async def persist_node(state: dict, ctx: GraphContext) -> dict:
         "human": state.get("human"),
         "warnings": warnings,
         "errors": list(state.get("errors") or []),
+        "context_stats": state.get("context_stats") or {},
         "trace_summary": summary,
     }
 

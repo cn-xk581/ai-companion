@@ -10,6 +10,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from app.core.context_window import estimate_tokens
 from app.domain.memory import MemoryItem
 from app.domain.relations import (
     FACT_ACTIVE,
@@ -76,6 +77,10 @@ class MemoryService:
     async def relation_for_character(self, user_id: int, character_id: int):
         return await self.store.ensure_relation(user_id, character_id)
 
+    async def session_summary(self, user_id: int, session_id: str) -> str:
+        summary = await self.store.get_summary(session_id)
+        return summary.summary if summary and summary.summary else ""
+
     async def relation_context(self, user_id: int, session_id: str) -> str:
         relation = await self.relation_for_session(user_id, session_id)
         if relation is None:
@@ -129,10 +134,6 @@ class MemoryService:
 
     async def recall(self, relation_id: int, session_id: str, query: str, limit: int = 12) -> list[str]:
         lines: list[str] = []
-        summary = await self.store.get_summary(session_id)
-        if summary and summary.summary:
-            lines.append(f"上次聊到：{summary.summary[:240]}")
-
         query_vec = await self._embed_query(query)
         facts = await self.store.list_facts(relation_id)
         facts = [f for f in facts if f.status in (FACT_ACTIVE, FACT_PENDING)]
@@ -254,7 +255,7 @@ class MemoryService:
         kept: list[str] = []
         used = 0
         for line in lines:
-            cost = max(1, len(line))
+            cost = max(1, estimate_tokens(line))
             if kept and used + cost > budget:
                 break
             kept.append(line)

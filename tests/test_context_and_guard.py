@@ -1,4 +1,4 @@
-"""上下文裁剪 + 防死循环护栏。"""
+﻿"""上下文裁剪 + 防死循环护栏。"""
 from __future__ import annotations
 
 from langgraph.checkpoint.memory import InMemorySaver
@@ -93,3 +93,44 @@ async def test_graph_drops_repeated_tool_calls():
     )
     assert payload["status"] == "done"
     assert any("重复工具调用" in w for w in payload["warnings"])
+
+def test_assemble_chat_budget_includes_memory_summary_history():
+    builder = ContextBuilder(
+        ContextPolicy(max_tokens=500, keep_recent=2, memory_limit=2, summary_max_chars=80)
+    )
+    history = [
+        {"role": "user", "content": f"第{i}轮：今天发生了很多事，我慢慢跟你说"}
+        for i in range(20)
+    ]
+    messages, stats = builder.assemble_chat(
+        system="你是小柔，保持人设。",
+        user_input="我生日是哪天？",
+        memories=["他喜欢猫", "他生日是 3 月 2 日"],
+        summary="之前聊过工作压力和猫。",
+        history=history,
+        tool_text="[]",
+        reserve_tokens=200,
+    )
+    assert messages[0]["role"] == "system"
+    assert messages[-1]["content"] == "我生日是哪天？"
+    assert stats["budget"] == 512
+    assert stats["reserve"] == 200
+    assert stats["estimated_input_tokens"] <= 300
+    assert stats["history_dropped"] > 0
+    assert stats["reasons"]
+    blob = "\\n".join(m["content"] for m in messages)
+    assert "3 月 2 日" in blob
+    assert "工作压力" in blob
+
+
+async def test_reply_result_contains_context_stats():
+    ctx = await make_ctx(StubLLM(draft="在的。"))
+    service = ChatService(ctx, build_graph(ctx, InMemorySaver()), {"backend": "memory"})
+    session = await service.create_session(None, 1)
+    payload = await service.chat(
+        session_id=session.session_id, user_id=1, user_input="在吗"
+    )
+    stats = payload["result"]["context_stats"]
+    assert stats["budget"] == ctx.settings.context_max_tokens
+    assert stats["reserve"] == 600
+    assert "estimated_input_tokens" in stats

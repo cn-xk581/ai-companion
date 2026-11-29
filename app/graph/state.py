@@ -36,7 +36,9 @@ class CompanionState(TypedDict, total=False):
     # ---- 上下文 ----
     memories: list[str]
     relation_context: str
+    summary: str
     history: list[dict[str, str]]
+    context_stats: dict[str, Any]
 
     # ---- 运行态 ----
     safety: dict[str, Any] | None      # 输入风控

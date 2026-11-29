@@ -4,12 +4,13 @@ from __future__ import annotations
 import logging
 
 from app.agents.registry import INTAKE_AGENT, REPLIER_AGENT
+from app.core.context_window import ContextBuilder, ContextPolicy
 from app.core.tracing import Tracer
 from app.domain.companion import MOOD_LABELS, Persona
 from app.graph.context import GraphContext
 from app.graph.state import STATUS_AWAITING_REVIEW
 from app.llm.ops import stream_failure_fallback, stream_tokens
-from app.llm.prompts import build_reply_messages, build_system_prompt
+from app.llm.prompts import build_system_prompt
 from app.skills.models import SkillCall
 
 logger = logging.getLogger(__name__)
@@ -38,13 +39,30 @@ async def respond_node(state: dict, ctx: GraphContext) -> dict:
         stage=stage,
         mood=mood.get("current_mood", "neutral"),
         intensity=float(mood.get("mood_intensity", 0.5)),
-        memories=list(state.get("memories") or []),
+        memories=[],
         relation_context=state.get("relation_context") or "",
         safety_hint=(safety.get("reply_hint") or "") if safety.get("action") == "soft" else "",
         tool_context=state.get("tool_text") or "",
     )
-    history = list(state.get("history") or [])[-ctx.settings.history_window :]
-    messages = build_reply_messages(system=system, history=history, user_input=state["user_input"])
+    builder = ContextBuilder(
+        ContextPolicy(
+            max_tokens=ctx.settings.context_max_tokens,
+            keep_recent=ctx.settings.context_keep_recent,
+            memory_limit=max(8, ctx.settings.memory_facts_max + ctx.settings.memory_episodes_max),
+            summary_max_chars=ctx.settings.context_summary_max_chars,
+        )
+    )
+    messages, context_stats = builder.assemble_chat(
+        system=system,
+        user_input=state["user_input"],
+        memories=list(state.get("memories") or []),
+        summary=state.get("summary") or "",
+        history=list(state.get("history") or []),
+        tool_text=state.get("tool_text") or "",
+        reserve_tokens=REPLIER_AGENT.max_output_tokens,
+    )
+    updates["context_stats"] = context_stats
+    await tracer.decision("context.budget", **context_stats)
 
     parts: list[str] = []
     try:
