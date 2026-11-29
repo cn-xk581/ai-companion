@@ -89,10 +89,13 @@ async def run_tool(ctx, case: dict) -> tuple[bool, str]:
         "state": STATE_AGENT,
     }[case["agent"]]
     sctx = ctx.skill_context(f"eval-{case['id']}", 1, agent)
+    args = dict(case.get("args", {}))
+    # 提醒用例不能写死日期：按预期结果动态生成未来/过去时间
+    if "remind_at" in args:
+        delta = timedelta(hours=2 if case.get("expect_ok", True) else -2)
+        args["remind_at"] = (datetime.now(timezone.utc) + delta).isoformat()
     try:
-        outcome = await ctx.executor.run(
-            SkillCall(skill=case["skill"], args=case.get("args", {})), sctx=sctx
-        )
+        outcome = await ctx.executor.run(SkillCall(skill=case["skill"], args=args), sctx=sctx)
     except AppError as exc:
         class _Outcome:
             ok = False
