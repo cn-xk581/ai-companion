@@ -12,7 +12,7 @@ const initial = computed(() => (props.user?.nickname || props.user?.username || 
 
 <template>
   <nav class="rail" aria-label="主导航">
-    <button class="avatar" title="查看我的信息" aria-label="我的信息" @click="emit('user')">
+    <button class="avatar" title="查看个人资料" aria-label="个人资料" @click="emit('user')">
       <span class="serif">{{ initial }}</span>
     </button>
 

@@ -55,7 +55,7 @@ async function saveNickname() {
 
 <template>
   <div class="scrim" @click.self="emit('close')">
-    <section class="card" role="dialog" aria-label="我的信息">
+    <section class="card" role="dialog" aria-label="个人资料">
       <button class="x" aria-label="关闭" @click="emit('close')">✕</button>
 
       <button class="avatar" :disabled="busy" title="点击上传头像（jpg/png）" @click="pickFile">
@@ -69,7 +69,7 @@ async function saveNickname() {
       <p class="id num">@{{ props.user?.username || '' }}<template v-if="userId"> · ID {{ userId }}</template></p>
       <p v-if="error" class="err">{{ error }}</p>
       <p class="note">
-        资料仅自己可见。头像会压缩成 512×512 的 webp，存在你的服务器上。
+        资料仅自己可见。头像会自动压缩保存，仅用于账号与角色展示。
       </p>
       <div class="actions">
         <button class="btn btn--quiet btn--full" :disabled="busy" @click="saveNickname">修改昵称</button>
