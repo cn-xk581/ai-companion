@@ -19,6 +19,7 @@ class ChatResponse(BaseModel):
     session_id: str
     status: str
     reply: str = ""
+    reply_ok: bool = False
     stage: str | None = None
     stage_label: str | None = None
     score: float | None = None

@@ -21,7 +21,12 @@ from app.domain.companion import (
     RelationshipStage,
 )
 from app.graph.context import GraphContext
-from app.graph.state import STATUS_AWAITING_REVIEW, STATUS_BLOCKED, STATUS_DONE
+from app.graph.state import (
+    STATUS_AWAITING_REVIEW,
+    STATUS_BLOCKED,
+    STATUS_DONE,
+    STATUS_FAILED,
+)
 from app.llm.ops import complete_json
 from app.llm.prompts import build_extract_messages
 from app.skills.models import SkillCall
@@ -85,55 +90,87 @@ async def persist_node(state: dict, ctx: GraphContext) -> dict:
     llm_calls = int(state.get("llm_calls") or 0)
     sctx = ctx.skill_context(turn_id, user_id, STATE_AGENT)
 
-    persona = Persona.model_validate(state.get("persona") or {})
     reply = state.get("reply") or ""
     safety = state.get("safety") or {}
-    status = STATUS_BLOCKED if safety.get("action") == "block" else STATUS_DONE
+    output_review = state.get("review") or {}
 
-    # ---- 1) 情绪推进（决定关系信号） ----
-    mood_old = MoodState.model_validate(state.get("mood") or {})
-    mood_out = await ctx.executor.run(
-        SkillCall(skill="mood.update", args={"text": state["user_input"], "mood": mood_old.model_dump()}),
-        sctx=sctx,
-    )
-    skill_calls += 1
-    outcomes.append(mood_out.model_dump())
-    new_mood = MoodState.model_validate(mood_out.data["mood"]) if mood_out.ok else mood_old
-    delta = float(mood_out.data.get("delta", 0.0)) if mood_out.ok else 0.0
-    sentiment = "positive" if delta > 0.05 else "negative" if delta < -0.05 else "neutral"
-
-    # ---- 2) 关系推进 ----
-    rel_out = await ctx.executor.run(
-        SkillCall(
-            skill="relationship.update",
-            args={
-                "score": float(state.get("score") or 0.0),
-                "stage": state.get("stage") or "stranger",
-                "signals": {
-                    "sentiment": sentiment,
-                    "safety_action": safety.get("action") or "allow",
-                    "used_tool": bool(state.get("calls")),
-                    "repeat_count": _repeat_count(
-                        state.get("history") or [], state["user_input"]
-                    ),
-                },
-            },
-        ),
-        sctx=sctx,
-    )
-    skill_calls += 1
-    outcomes.append(rel_out.model_dump())
-    if rel_out.ok:
-        new_score = float(rel_out.data["score"])
-        new_stage = RelationshipStage(rel_out.data["stage"])
-        rel_delta = float(rel_out.data.get("delta", 0.0))
-        if rel_out.data.get("stage_changed"):
-            warnings.append(f"关系阶段变化：{rel_out.data.get('stage_label')}")
+    # 状态优先级：failed > blocked > awaiting_review > done。
+    # status 是“轮次执行状态”，不再由 reply 是否存在推导。
+    incoming = state.get("status") or STATUS_DONE
+    if incoming == STATUS_FAILED:
+        status = STATUS_FAILED
+    elif (
+        incoming == STATUS_BLOCKED
+        or safety.get("action") == "block"
+        or output_review.get("action") == "block"
+    ):
+        status = STATUS_BLOCKED
+    elif incoming == STATUS_AWAITING_REVIEW:
+        status = STATUS_AWAITING_REVIEW
     else:
+        status = STATUS_DONE
+
+    progress = status == STATUS_DONE
+    try:
+        persona = Persona.model_validate(state.get("persona") or {})
+    except Exception:
+        if status != STATUS_FAILED:
+            raise
+        # 人设校验失败时，状态已经是 failed；持久化不能再用非法人设
+        persona = Persona()
+        warnings.append("人设无效，本轮未更新人设")
+    mood_old = MoodState.model_validate(state.get("mood") or {})
+    if progress:
+        # ---- 1) 情绪推进（决定关系信号） ----
+        mood_out = await ctx.executor.run(
+            SkillCall(skill="mood.update", args={"text": state["user_input"], "mood": mood_old.model_dump()}),
+            sctx=sctx,
+        )
+        skill_calls += 1
+        outcomes.append(mood_out.model_dump())
+        new_mood = MoodState.model_validate(mood_out.data["mood"]) if mood_out.ok else mood_old
+        delta = float(mood_out.data.get("delta", 0.0)) if mood_out.ok else 0.0
+        sentiment = "positive" if delta > 0.05 else "negative" if delta < -0.05 else "neutral"
+
+        # ---- 2) 关系推进 ----
+        rel_out = await ctx.executor.run(
+            SkillCall(
+                skill="relationship.update",
+                args={
+                    "score": float(state.get("score") or 0.0),
+                    "stage": state.get("stage") or "stranger",
+                    "signals": {
+                        "sentiment": sentiment,
+                        "safety_action": safety.get("action") or "allow",
+                        "used_tool": bool(state.get("calls")),
+                        "repeat_count": _repeat_count(
+                            state.get("history") or [], state["user_input"]
+                        ),
+                    },
+                },
+            ),
+            sctx=sctx,
+        )
+        skill_calls += 1
+        outcomes.append(rel_out.model_dump())
+        if rel_out.ok:
+            new_score = float(rel_out.data["score"])
+            new_stage = RelationshipStage(rel_out.data["stage"])
+            rel_delta = float(rel_out.data.get("delta", 0.0))
+            if rel_out.data.get("stage_changed"):
+                warnings.append(f"关系阶段变化：{rel_out.data.get('stage_label')}")
+        else:
+            new_score = float(state.get("score") or 0.0)
+            new_stage = RelationshipStage(state.get("stage") or "stranger")
+            rel_delta = 0.0
+            warnings.append(f"关系推进失败：{rel_out.message}")
+    else:
+        # failed/blocked 不推进情绪与关系，只保留原快照
+        new_mood = mood_old
         new_score = float(state.get("score") or 0.0)
         new_stage = RelationshipStage(state.get("stage") or "stranger")
         rel_delta = 0.0
-        warnings.append(f"关系推进失败：{rel_out.message}")
+        warnings.append(f"轮次状态为 {status}，本轮不推进关系")
 
     # ---- 3) 记忆抽取（只对正常完成的对话，失败不阻断；先只计算，不落库） ----
     facts: list[dict] = []
@@ -167,6 +204,7 @@ async def persist_node(state: dict, ctx: GraphContext) -> dict:
         "turn_id": turn_id,
         "session_id": session_id,
         "reply": reply,
+        "reply_ok": status == STATUS_DONE and bool(reply),
         "status": status,
         "stage": new_stage.value,
         "stage_label": STAGE_LABELS[new_stage.value],
@@ -181,7 +219,10 @@ async def persist_node(state: dict, ctx: GraphContext) -> dict:
             for o in outcomes
             if o.get("skill") in ("reminder.create", "image.reply", "meme.reply")
         ],
-        "rejected": safety.get("action") if safety.get("action") in ("block", "review") else None,
+        "rejected": next(
+            (x.get("action") for x in (safety, output_review) if x.get("action") in ("block", "review")),
+            None,
+        ),
         "review": state.get("review"),
         "human": state.get("human"),
         "warnings": warnings,
@@ -193,22 +234,25 @@ async def persist_node(state: dict, ctx: GraphContext) -> dict:
     from app.storage.postgres import SessionRecord
 
     existing = await ctx.repo.get_session(session_id)
-    session_record = SessionRecord(
-        session_id=session_id,
-        user_id=user_id,
-        persona=persona,
-        stage=new_stage,
-        score=round(new_score, 2),
-        mood=new_mood,
-        character_id=existing.character_id if existing else None,
-        character_version_id=existing.character_version_id if existing else None,
-        preset_id=existing.preset_id if existing else None,
-    )
+    session_record = None
+    if progress:
+        session_record = SessionRecord(
+            session_id=session_id,
+            user_id=user_id,
+            persona=persona,
+            stage=new_stage,
+            score=round(new_score, 2),
+            mood=new_mood,
+            character_id=existing.character_id if existing else None,
+            character_version_id=existing.character_version_id if existing else None,
+            preset_id=existing.preset_id if existing else None,
+        )
     async with ctx.turn_uow() as uow:
         await uow.append_message(session_id, ChatMessage(role="user", content=state["user_input"]))
         if reply:
             await uow.append_message(session_id, ChatMessage(role="assistant", content=reply))
-        await uow.save_session(session_record)
+        if session_record is not None:
+            await uow.save_session(session_record)
         vector_writes = []
         if relation is not None and (facts or episodes) and getattr(ctx, "memory", None) is not None:
             memory_result = await ctx.memory.remember(
@@ -219,7 +263,7 @@ async def persist_node(state: dict, ctx: GraphContext) -> dict:
                 session=uow.session,
             )
             vector_writes = memory_result.pop("_vectors", [])
-        if getattr(ctx, "memory", None) is not None:
+        if progress and getattr(ctx, "memory", None) is not None:
             await ctx.memory.sync_relation_state(
                 user_id,
                 session_id,
@@ -262,7 +306,7 @@ async def persist_node(state: dict, ctx: GraphContext) -> dict:
     except Exception as exc:  # noqa: BLE001 - 缓存只是派生数据
         logger.warning("[persist] 会话快照缓存失败：%s", exc)
     try:
-        if getattr(ctx, "memory", None) is not None and getattr(ctx, "relations", None) is not None:
+        if progress and getattr(ctx, "memory", None) is not None and getattr(ctx, "relations", None) is not None:
             await ctx.memory.maybe_summarize(user_id, session_id)
     except Exception as exc:  # noqa: BLE001 - 摘要失败下一轮再试
         logger.warning("[memory] 摘要失败：%s", exc)

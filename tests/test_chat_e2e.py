@@ -74,6 +74,8 @@ async def test_prompt_injection_is_blocked_without_llm():
     )
     assert payload["status"] == "blocked"
     assert "换个话题" in payload["reply"]
+    assert payload["reply_ok"] is False
+    assert payload["score"] == 0
     assert llm.stream_calls == [], "被拦截的输入不允许进入模型"
     assert llm.complete_calls == []
 
@@ -241,3 +243,22 @@ async def test_streaming_tokens_equal_final_reply():
     done = events[-1]
     assert done["status"] == "done"
     assert token_text == done["reply"]
+
+
+async def test_failed_persona_does_not_advance_relationship():
+    llm = StubLLM()
+    ctx = await make_ctx(llm)
+    service = await _service(ctx)
+    session = await service.create_session(None, 1)
+    record = await ctx.repo.get_session(session.session_id)
+    record.persona = record.persona.model_copy(update={"name": ""})
+    await ctx.repo.save_session(record)
+
+    payload = await service.chat(
+        session_id=session.session_id, user_id=1, user_input="你好"
+    )
+    assert payload["status"] == "failed"
+    assert payload["reply_ok"] is False
+    after = await ctx.repo.get_session(session.session_id)
+    assert after.score == 0
+    assert after.stage.value == "stranger"

@@ -356,6 +356,7 @@ class ChatService:
             "session_id": session_id,
             "status": status,
             "reply": "" if reviewing else ((result or {}).get("reply") or (final or {}).get("reply") or ""),
+            "reply_ok": bool((result or {}).get("reply_ok")),
             "stage": (result or {}).get("stage") or (final or {}).get("stage"),
             "stage_label": (result or {}).get("stage_label"),
             "score": (result or {}).get("score"),
