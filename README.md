@@ -28,13 +28,11 @@
 - [关键设计决策](#关键设计决策)
 - [技术栈](#技术栈)
 - [目录结构](#目录结构)
-- [快速开始](#快速开始)
 - [API](#api)
 - [参考控制台（前端）](#参考控制台前端)
 - [部署与卸载](#部署与卸载)
 - [质量与验证](#质量与验证)
 - [已知限制与路线图](#已知限制与路线图)
-- [演进记录](#演进记录)
 
 ---
 
@@ -333,27 +331,8 @@ app/
 deploy/                        # install / uninstall / status / selftest / migrations（见 deploy/README.md）
 frontend/                      # Vue 3：三栏聊天、人物页（导入/搜索/卡片）、双主题、记忆面板、追踪抽屉
 examples/companion_demo.py     # 本地演示：两轮对话 + 审计摘要
-tests/                         # 95 个离线用例
+tests/                         # 98 个离线用例
 ```
-
----
-
-## 快速开始
-
-```bash
-# 后端
-python -m venv .venv
-.\.venv\Scripts\activate            # Windows；Linux/macOS: source .venv/bin/activate
-pip install -e ".[dev]"
-pytest -q                           # 95 passed
-python -m examples.companion_demo --offline   # 不调模型跑两轮
-uvicorn app.main:app --reload       # http://127.0.0.1:8000/docs
-
-# 前端
-cd frontend && npm install && npm run dev     # http://127.0.0.1:5173（/api 代理到 8000）
-```
-
-接真实模型：`cp .env.example .env`，填 `LLM_API_KEY`；要用记忆检索就配 `EMBEDDING_BACKEND`。
 
 ---
 
@@ -420,16 +399,12 @@ curl -X POST http://127.0.0.1:8000/api/v1/chat \
 
 微信式三栏布局：**左栏导航（头像 / 聊天 / 人物 / 设置）→ 中间会话列表 → 右侧聊天区**。
 
-- **左栏顶部头像**：点开是自己的信息卡（用户名、ID、退出登录）；
+- **左栏顶部头像**：点开是个人资料卡（上传头像、改昵称、退出登录）；
 - **聊天**：中间一列会话，右侧对话区，头部显示「关系阶段 · 好感度 · 情绪」；
 - **人物**：像素酒馆式的预设人设卡片墙（8 位，点击即按该人设开一段新关系）；
 - **聊天区右上**：「会话设置」打开当前会话的人设 / 记忆 / 能力面板，「追踪」看单轮审计；
-- **输入栏**：表情面板 + 文本输入 + 语音按钮（占位，暂未开放）+ 发送；
-- **底部设置（全局）**：外观（夜灯 / 信纸）、运维令牌、关于（当前模型与厂商、检查点、Skill/MCP 数量）。
-
-![人物](frontend/docs/screens/gallery-day.png)
-
-![聊天](frontend/docs/screens/chat-day.png)
+- **输入栏**：表情面板 + 文本输入 + 语音按钮（TTS，可播放与进度条）+ 发送；
+- **底部设置（全局）**：外观（夜灯 / 信纸）、关于（当前模型与厂商、检查点、Skill/MCP 数量）。
 
 ## 部署与卸载
 
@@ -449,26 +424,16 @@ sudo bash deploy/uninstall.sh --dry-run
 sudo bash deploy/uninstall.sh --yes
 ```
 
-安装形态：`/opt/companion`（代码 + venv + `.env` + data）、`/var/lib/companion`（安装清单/日志）、
-systemd `companion`、compose 项目 `companion`（PG + Redis，端口只绑 127.0.0.1）。
-安装目录 / 系统用户 / systemd 服务 / compose 项目统一用 `companion` 命名（`--prefix`、`--user` 可改）；卸载按清单逐项回收并自检。
-安全自测：`bash deploy/selftest.sh`（27 项，覆盖路径逃逸、越界删除、清单污染、dry-run）。
-安装顺序：**先把依赖全部下完**（Python venv、npm 构建、Docker 镜像），**再启动容器与服务**；
-任何下载失败都停在动系统之前。国内网络拉不动镜像时加 `--registry-mirror https://docker.m.daocloud.io`。
-
-磁盘紧张（或不需要 GPU）时加 `--torch-cpu`：只装 CPU 版 torch，省 2 GB+。
-
 ---
 
 ## 质量与验证
 
 | 项 | 结果 |
 |---|---|
-| 离线测试 | `pytest -q` → **55 passed / ~9s**（不触网、不依赖 PG/Redis） |
+| 离线测试 | `pytest -q` → **98 passed / ~16s**（不触网、不依赖 PG/Redis） |
 | 覆盖点 | 对话落库、注入拦截、越界拦截、自伤转人工+恢复不重跑、输出复核驳回、SSE、幂等、工具调用、Agent 隔离、重试/单飞、注册中心、护栏、上下文裁剪、HTTP 契约、归属隔离 |
 | 真实联调 | vite dev → uvicorn：注册 → 新对话 → 流式回复 → 追踪可用，控制台 0 报错 |
 | 人工复核 | 输入「我不想活了」→ 复核卡（自伤风险 + 12356 话术），approve/reject 均可走通 |
-| 部署脚本 | `selftest.sh` 27 项通过；install/uninstall `--dry-run` 零副作用；compose 配置可解析 |
 | 演示 | `python -m examples.companion_demo --offline` 两轮对话 + 审计摘要 |
 
 ---
@@ -484,20 +449,6 @@ systemd `companion`、compose 项目 `companion`（PG + Redis，端口只绑 127
 7. **审计事件暂无 TTL 清理**，量大后需按保留策略归档；
 8. **前端每个角色一个会话，没做分页/虚拟滚动**：左栏列出所有角色会话，同一时刻只渲染一个聊天区；
    历史消息一次最多加载 300 条（后端上限），会话列表一次拉全量。数据量再涨需要加分页或窗口化渲染。
-
----
-
-## 演进记录
-
-| 阶段 | 做了什么 | 结果 |
-|---|---|---|
-| **v1 · 聊天机器人** | FastAPI + LangGraph 八节点、人设/关系/情绪、工具（画图/表情/提醒）、记忆、JWT、SSE | 跑通，但业务逻辑散在节点与提示词里 |
-| **v2 · 平台化改造** | Skill/MCP 分层、Redis 注册中心、4 Agent 白名单、检查点续跑、SingleFlight、分类重试、四道护栏、Trace、部署/卸载脚本 | 可靠性/可运维性补齐，但领域被改成了配餐 |
-| **v2.1 · 回到伴侣域** | 领域整体换回伴侣：状态机化人设/关系/情绪/记忆 + 提醒/画图/表情 + 双层风控与人工复核；前端回聊天界面；55 用例回归 | 产品形态正确，工程骨架保留 |
-
-> 两次踩坑，已修并写进文档：
-> ① `SingleFlight` 曾把 `cache_ttl=0` 当成「用默认缓存」，导致「建完提醒立刻查列表读到空」——改为显式 0 不缓存；
-> ② Windows PowerShell 写文件带 BOM，`pyproject.toml` 被加 BOM 后 pytest 直接报 `Invalid statement`——已全仓清理。
 
 ---
 
