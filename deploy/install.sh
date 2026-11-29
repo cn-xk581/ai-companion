@@ -313,6 +313,7 @@ fi
 
 EXISTING_LLM_KEY=""; EXISTING_JWT=""; EXISTING_ADMIN=""; EXISTING_PG_PASS=""
 EXISTING_TTS_KEY=""; EXISTING_TTS_BASE=""; EXISTING_MCP_SERVERS=""
+EXISTING_EMBED_BACKEND=""; EXISTING_EMBED_MODEL=""; EXISTING_EMBED_DIM=""; EXISTING_EMBED_BASE=""; EXISTING_EMBED_KEY=""
 if [[ -f "$ENV_FILE" ]]; then
   EXISTING_LLM_KEY=$(env_get "$ENV_FILE" LLM_API_KEY || true)
   EXISTING_JWT=$(env_get "$ENV_FILE" JWT_SECRET || true)
@@ -323,6 +324,11 @@ if [[ -f "$ENV_FILE" ]]; then
   if grep -q '^MCP_SERVERS=' "$ENV_FILE"; then
     EXISTING_MCP_SERVERS=$(env_get "$ENV_FILE" MCP_SERVERS || true)
   fi
+  EXISTING_EMBED_BACKEND=$(env_get "$ENV_FILE" EMBEDDING_BACKEND || true)
+  EXISTING_EMBED_MODEL=$(env_get "$ENV_FILE" EMBEDDING_MODEL || true)
+  EXISTING_EMBED_DIM=$(env_get "$ENV_FILE" EMBEDDING_DIM || true)
+  EXISTING_EMBED_BASE=$(env_get "$ENV_FILE" EMBEDDING_BASE_URL || true)
+  EXISTING_EMBED_KEY=$(env_get "$ENV_FILE" EMBEDDING_API_KEY || true)
 fi
 
 [[ -z "$LLM_KEY" && -n "$EXISTING_LLM_KEY" ]] && LLM_KEY="$EXISTING_LLM_KEY"
@@ -359,6 +365,16 @@ else
   APP_ENV="dev"; EMBED_BACKEND="hash"; CHECKPOINT="sqlite"
   warn "--skip-embed：hash 嵌入 + dev 模式，仅供联调，不具备生产语义"
 fi
+# 升级时保留已有的在线 embedding 配置（text-embedding-v4 等）
+if [[ -n "$EXISTING_EMBED_BACKEND" ]]; then
+  EMBED_BACKEND="$EXISTING_EMBED_BACKEND"
+  EMBED_MODEL="${EXISTING_EMBED_MODEL:-text-embedding-v4}"
+  EMBED_DIM="${EXISTING_EMBED_DIM:-1024}"
+  EMBED_BASE="$EXISTING_EMBED_BASE"
+  EMBED_KEY="$EXISTING_EMBED_KEY"
+else
+  EMBED_MODEL="BAAI/bge-small-zh-v1.5"; EMBED_DIM="1024"; EMBED_BASE=""; EMBED_KEY=""
+fi
 
 if [[ "$WITH_DOCKER" == "1" ]]; then
   DB_URL="postgresql+asyncpg://${PG_USER}:${PG_PASSWORD}@127.0.0.1:${PG_PORT}/${PG_DB}"
@@ -378,7 +394,10 @@ env_set "$ENV_FILE" LLM_API_KEY "$LLM_KEY"
 env_set "$ENV_FILE" LLM_BASE_URL "$LLM_BASE_URL"
 env_set "$ENV_FILE" LLM_MODEL "$LLM_MODEL"
 env_set "$ENV_FILE" EMBEDDING_BACKEND "$EMBED_BACKEND"
-env_set "$ENV_FILE" EMBEDDING_MODEL "BAAI/bge-small-zh-v1.5"
+env_set "$ENV_FILE" EMBEDDING_MODEL "$EMBED_MODEL"
+env_set "$ENV_FILE" EMBEDDING_DIM "$EMBED_DIM"
+env_set "$ENV_FILE" EMBEDDING_BASE_URL "$EMBED_BASE"
+env_set "$ENV_FILE" EMBEDDING_API_KEY "$EMBED_KEY"
 env_set "$ENV_FILE" HF_ENDPOINT "https://hf-mirror.com"
 env_set "$ENV_FILE" DATABASE_URL "$DB_URL"
 env_set "$ENV_FILE" REDIS_URL "$REDIS_URL"
