@@ -44,8 +44,11 @@ class Settings(BaseSettings):
     session_ttl_sec: int = 7 * 24 * 3600
 
     # ---- Embedding（记忆召回）----
-    embedding_model: str = "BAAI/bge-small-zh-v1.5"
-    embedding_backend: str = "hash"  # hash | sentence-transformers | openai
+    embedding_model: str = "text-embedding-v4"
+    embedding_backend: str = "openai"  # openai | hash（仅测试）
+    embedding_dim: int = 1024
+    embedding_base_url: str = ""
+    embedding_api_key: str = ""
     embedding_device: str = ""
     hf_endpoint: str = ""
 

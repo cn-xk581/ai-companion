@@ -2,8 +2,8 @@
 
 后端：
 - hash               内置哈希降级（无依赖，仅演示/离线）
-- sentence-transformers  本地开源模型（BAAI/bge-*-zh 等，中文首选）
-- openai             OpenAI 兼容 embedding API（可对接自托管 TEI/vLLM/Ollama 等开源模型服务）
+- openai             OpenAI 兼容 embedding API（百炼 text-embedding-v4 等）
+- hash               仅测试/离线占位；生产环境禁止
 
 用法：配置 EMBEDDING_BACKEND + EMBEDDING_MODEL，见 .env.example。
 """
@@ -121,10 +121,12 @@ class OpenAIEmbedder(Embedder):
 
         self._client = AsyncOpenAI(api_key=api_key or "sk-void", base_url=base_url or None)
         self._model = model
-        self.dim = dim or 1536
+        self.dim = dim or 1024
 
     async def embed(self, texts: list[str], is_query: bool = False) -> list[list[float]]:
-        resp = await self._client.embeddings.create(model=self._model, input=texts)
+        resp = await self._client.embeddings.create(
+            model=self._model, input=texts, dimensions=self.dim
+        )
         return [d.embedding for d in resp.data]
 
 
@@ -138,8 +140,11 @@ def create_embedder(settings: Settings) -> Embedder:
         )
     if backend == "openai":
         return OpenAIEmbedder(
-            settings.llm_api_key,
-            settings.llm_base_url or None,
+            settings.embedding_api_key or settings.llm_api_key,
+            settings.embedding_base_url or settings.llm_base_url or None,
             settings.embedding_model,
+            dim=settings.embedding_dim,
         )
-    return HashEmbedder()
+    if backend == "hash":
+        return HashEmbedder()
+    raise RuntimeError(f"未知 EMBEDDING_BACKEND：{backend}")

@@ -323,7 +323,7 @@ MCP_SERVERS=[{"name":"time","command":"{python}","args":["-m","mcp_server_time"]
 | 层 | 选型 |
 |---|---|
 | 后端 | Python 3.10+、FastAPI、LangGraph（StateGraph + Checkpointer + interrupt） |
-| 模型 | OpenAI 兼容接口（DeepSeek/Qwen/OpenAI…），embedding 支持 sentence-transformers / OpenAI / hash 降级 |
+| 模型 | OpenAI 兼容接口（DeepSeek/Qwen/OpenAI…），embedding 使用在线 OpenAI 兼容模型（百炼 text-embedding-v4，1024 维） |
 | 存储 | PostgreSQL（会话/消息/记忆/轮次/审计）、pgvector（记忆检索）、Redis（缓存/限流/锁/注册中心） |
 | 前端 | Vue 3 + Vite，双主题（夜灯 / 信纸），SSE 流式，无 UI 框架依赖 |
 | 部署 | systemd + Docker Compose（仅 PG/Redis）+ nginx（可选），安装清单驱动卸载 |
@@ -459,7 +459,7 @@ sudo bash deploy/uninstall.sh --yes
 
 1. **仓库默认没有配真实模型 key**：回复会走兜底话术（「等我一下…」），配好 `LLM_API_KEY` 才是她的真实口吻；
 2. **情绪/关系是确定性规则**：可解释、可测试，但细腻度有限，后续可加轻量情绪分类器；
-3. **记忆质量取决于嵌入模型**：默认 `hash` 只用于演示/离线，生产用 `sentence-transformers` 或 OpenAI 兼容服务；
+3. **记忆质量取决于在线嵌入模型**：默认 `text-embedding-v4`（1024 维，百炼 OpenAI 兼容接口）；`hash` 仅测试占位，生产环境禁止；
 4. **画图依赖外部模型**（`IMAGE_MODEL`），未配置时能力关闭且不伪造成功；
 5. **主动消息/纪念日推送尚未接入**：日历 MCP 已能存提醒，缺一个后台调度器（下一优先级）；
 6. **多设备同步、已读状态、消息撤回**等产品功能未做；
