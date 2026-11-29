@@ -49,6 +49,10 @@ systemctl stop "$SERVICE" 2>/dev/null || true
 
 echo "[2/5] 清空 PostgreSQL public schema"
 docker exec -i "$DB_CONTAINER" psql -v ON_ERROR_STOP=1 -U "$DB_USER" -d "$DB_NAME" <<'SQL'
+SELECT pg_terminate_backend(pid)
+FROM pg_stat_activity
+WHERE datname = current_database() AND pid <> pg_backend_pid();
+DROP EXTENSION IF EXISTS vector CASCADE;
 DROP SCHEMA IF EXISTS public CASCADE;
 CREATE SCHEMA public;
 GRANT ALL ON SCHEMA public TO CURRENT_USER;
