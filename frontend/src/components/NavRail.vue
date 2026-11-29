@@ -13,7 +13,8 @@ const initial = computed(() => (props.user?.nickname || props.user?.username || 
 <template>
   <nav class="rail" aria-label="主导航">
     <button class="avatar" title="查看个人资料" aria-label="个人资料" @click="emit('user')">
-      <span class="serif">{{ initial }}</span>
+      <img v-if="user?.avatar" :src="user.avatar" alt="" />
+      <span v-else class="serif">{{ initial }}</span>
     </button>
 
     <div class="nav">
@@ -79,6 +80,12 @@ const initial = computed(() => (props.user?.nickname || props.user?.username || 
 }
 .avatar:hover {
   transform: translateY(-1px);
+}
+.avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: inherit;
 }
 .nav {
   display: flex;

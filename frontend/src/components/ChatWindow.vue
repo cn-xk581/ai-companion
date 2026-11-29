@@ -11,6 +11,7 @@ const props = defineProps({
   detail: { type: Object, default: null },
   name: { type: String, default: '小柔' },
   avatar: { type: String, default: '' },
+  myAvatar: { type: String, default: '' },
 })
 const emit = defineEmits(['sent', 'trace', 'back', 'session-settings'])
 
@@ -269,6 +270,7 @@ onUnmounted(() => {
             :timestamp="m.timestamp"
             :name="name"
             :avatar="avatar"
+            :my-avatar="myAvatar"
             :character-id="characterId"
             :session-id="sessionId"
             :voice-id="voiceId"

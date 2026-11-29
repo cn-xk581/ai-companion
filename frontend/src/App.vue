@@ -219,6 +219,7 @@ onMounted(() => {
         :detail="detail"
         :name="activeSession?.name || detail?.persona?.name || '小柔'"
         :avatar="activeSession?.avatar || detail?.persona?.avatar || ''"
+        :my-avatar="auth.user?.avatar || ''"
         @session-settings="openSessionPanel"
         @sent="onSent"
         @trace="openTrace"

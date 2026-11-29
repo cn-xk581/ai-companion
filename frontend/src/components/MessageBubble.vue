@@ -9,6 +9,7 @@ const props = defineProps({
   timestamp: { type: String, default: '' },
   name: { type: String, default: '' },
   avatar: { type: String, default: '' },
+  myAvatar: { type: String, default: '' },
   characterId: { type: Number, default: 0 },
   voiceId: { type: String, default: '' },
   sessionId: { type: String, default: '' },
@@ -16,6 +17,7 @@ const props = defineProps({
 })
 
 const isMe = computed(() => props.role === 'user')
+const displayAvatar = computed(() => (isMe.value ? props.myAvatar : props.avatar))
 const loading = ref(false)
 const speaking = ref(false)
 const speechError = ref('')
@@ -95,7 +97,7 @@ const time = computed(() => {
 <template>
   <div class="msg" :class="isMe ? 'is-me' : 'is-her'">
     <span class="avatar">
-      <img v-if="!isMe && avatar" :src="avatar" alt="" />
+      <img v-if="displayAvatar" :src="displayAvatar" alt="" />
       <span v-else class="serif">{{ isMe ? '我' : (name || '柔').slice(0, 1) }}</span>
     </span>
     <div class="body">
