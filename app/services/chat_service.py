@@ -175,7 +175,7 @@ class ChatService:
     ) -> dict[str, Any]:
         record = await self.require_session(session_id, user_id)
         await self._ensure_character_available(record, user_id)
-        cached = await self._cached(session_id, client_msg_id)
+        cached = await self._lookup_idempotent(session_id, client_msg_id)
         if cached is not None:
             return cached
 
@@ -196,17 +196,12 @@ class ChatService:
         """SSE 事件流：meta → token* → (done | error)。"""
         record = await self.require_session(session_id, user_id)
         await self._ensure_character_available(record, user_id)
-        cached = await self._cached(session_id, client_msg_id)
+
+        cached = await self._lookup_idempotent(session_id, client_msg_id)
         if cached is not None:
             yield {"type": "done", **cached}
             return
 
-        state = await self._build_state(session_id, user_id, user_input, client_msg_id)
-        yield {"type": "meta", "turn_id": state["turn_id"], "session_id": session_id}
-
-        final: dict[str, Any] = dict(state)
-        config = thread_config(state["turn_id"], user_id)
-        self.ctx.start_tracer(state["turn_id"])
         async with self.ctx.cache.lock(
             f"lock:session:{session_id}",
             timeout=self.ctx.settings.lock_acquire_timeout_sec,
@@ -215,6 +210,22 @@ class ChatService:
             if not acquired:
                 yield {"type": "error", "message": "上一条消息还在处理中，稍等一下"}
                 return
+
+            existing = await self._lookup_idempotent(session_id, client_msg_id)
+            if existing is not None:
+                yield {"type": "done", **existing}
+                return
+
+            state = await self._build_state(session_id, user_id, user_input, client_msg_id)
+            claimed = await self._claim_turn(state)
+            if claimed is not None:
+                yield {"type": "done", **claimed}
+                return
+            yield {"type": "meta", "turn_id": state["turn_id"], "session_id": session_id}
+
+            final: dict[str, Any] = dict(state)
+            config = thread_config(state["turn_id"], user_id)
+            self.ctx.start_tracer(state["turn_id"])
             try:
                 async for mode, chunk in self.graph.astream(
                     state, config=config, stream_mode=["custom", "values"]
@@ -228,15 +239,20 @@ class ChatService:
             except Exception as exc:  # noqa: BLE001
                 logger.exception("[chat] 流式执行失败 turn=%s", state["turn_id"])
                 await self.ctx.repo.save_turn(
-                    state["turn_id"], session_id, user_id, TurnStatus.FAILED, {"error": str(exc)[:400]}
+                    state["turn_id"],
+                    session_id,
+                    user_id,
+                    TurnStatus.FAILED,
+                    {"error": str(exc)[:400]},
+                    client_msg_id=client_msg_id,
                 )
                 yield {"type": "error", "message": "这次没接住，稍后再试一次好吗？"}
                 return
 
-        payload = await self._finalize(state["turn_id"], session_id, user_id, final)
-        if payload.get("reply"):
-            await self._store_cache(session_id, client_msg_id, payload)
-        yield {"type": "done", **payload}
+            payload = await self._finalize(state["turn_id"], session_id, user_id, final)
+            if payload.get("reply"):
+                await self._store_cache(session_id, client_msg_id, payload)
+            yield {"type": "done", **payload}
 
     async def resume(
         self,
@@ -247,16 +263,27 @@ class ChatService:
         feedback: str = "",
         by: str = "operator",
     ) -> dict[str, Any]:
-        record = await self._require_turn(turn_id, user_id)
-        session_id = str(record["session_id"])
-        session = await self.require_session(session_id, user_id)
-        await self._ensure_character_available(session, user_id)
-        self.ctx.start_tracer(turn_id)
-        final = await self.graph.ainvoke(
-            Command(resume={"decision": decision, "feedback": feedback, "by": by}),
-            config=thread_config(turn_id, user_id),
-        )
-        return await self._finalize(turn_id, session_id, user_id, final)
+        async with self.ctx.cache.lock(
+            f"lock:turn:{turn_id}",
+            timeout=self.ctx.settings.lock_acquire_timeout_sec,
+            ttl=self.ctx.settings.lock_ttl_sec,
+        ) as acquired:
+            if not acquired:
+                raise PermissionError("该轮次正在处理中，请勿重复审批")
+            record = await self._require_turn(turn_id, user_id)
+            if record.get("status") in (TurnStatus.DONE, TurnStatus.FAILED):
+                return self._payload_from_record(record)
+            if record.get("status") == TurnStatus.RUNNING:
+                raise PermissionError("该轮次正在执行中，请稍后再试")
+            session_id = str(record["session_id"])
+            session = await self.require_session(session_id, user_id)
+            await self._ensure_character_available(session, user_id)
+            self.ctx.start_tracer(turn_id)
+            final = await self.graph.ainvoke(
+                Command(resume={"decision": decision, "feedback": feedback, "by": by}),
+                config=thread_config(turn_id, user_id),
+            )
+            return await self._finalize(turn_id, session_id, user_id, final)
 
     async def get_turn(self, turn_id: str, user_id: str) -> dict[str, Any]:
         record = await self._require_turn(turn_id, user_id)
@@ -306,6 +333,7 @@ class ChatService:
 
     async def _invoke(self, state: dict[str, Any], session_id: str, user_id: str) -> dict[str, Any]:
         turn_id = state["turn_id"]
+        client_msg_id = state.get("client_msg_id")
         self.ctx.start_tracer(turn_id)
         async with self.ctx.cache.lock(
             f"lock:session:{session_id}",
@@ -318,14 +346,28 @@ class ChatService:
                     "session_id": session_id,
                     "status": TurnStatus.RUNNING,
                     "reply": "",
+                    "reply_ok": False,
                     "warning": "上一条消息还在处理中，请稍后",
                 }
+
+            existing = await self._lookup_idempotent(session_id, client_msg_id)
+            if existing is not None:
+                return existing
+            claimed = await self._claim_turn(state)
+            if claimed is not None:
+                return claimed
+
             try:
                 final = await self.graph.ainvoke(state, config=thread_config(turn_id, user_id))
             except Exception as exc:  # noqa: BLE001 - 图崩溃要留记录，不吞
                 logger.exception("[chat] 执行失败 turn=%s", turn_id)
                 await self.ctx.repo.save_turn(
-                    turn_id, session_id, user_id, TurnStatus.FAILED, {"error": str(exc)[:400]}
+                    turn_id,
+                    session_id,
+                    user_id,
+                    TurnStatus.FAILED,
+                    {"error": str(exc)[:400]},
+                    client_msg_id=client_msg_id,
                 )
                 await self.ctx.repo.append_event(turn_id, {"type": "graph.crashed", "error": str(exc)[:400]})
                 return {
@@ -333,6 +375,7 @@ class ChatService:
                     "session_id": session_id,
                     "status": TurnStatus.FAILED,
                     "reply": "",
+                    "reply_ok": False,
                     "error": str(exc)[:400],
                 }
         return await self._finalize(turn_id, session_id, user_id, final)
@@ -388,6 +431,59 @@ class ChatService:
         if record.get("user_id") != user_id:
             raise SessionOwnershipError(f"轮次 {turn_id} 不属于当前用户")
         return record
+
+    def _payload_from_record(self, record: dict[str, Any]) -> dict[str, Any]:
+        result = (record.get("payload") or {}).get("result") or {}
+        return {
+            "turn_id": record["turn_id"],
+            "session_id": record["session_id"],
+            "status": record.get("status") or TurnStatus.RUNNING,
+            "reply": result.get("reply") or "",
+            "reply_ok": bool(result.get("reply_ok")),
+            "stage": result.get("stage"),
+            "stage_label": result.get("stage_label"),
+            "score": result.get("score"),
+            "mood": result.get("mood"),
+            "mood_label": result.get("mood_label"),
+            "result": result or None,
+            "interrupt": (record.get("payload") or {}).get("interrupt"),
+            "warnings": (record.get("payload") or {}).get("warnings") or [],
+        }
+
+    async def _lookup_idempotent(
+        self, session_id: str, client_msg_id: str | None
+    ) -> dict[str, Any] | None:
+        if not client_msg_id:
+            return None
+        cached = await self._cached(session_id, client_msg_id)
+        if cached is not None:
+            return cached
+        record = await self.ctx.repo.get_turn_by_client_msg(session_id, client_msg_id)
+        return self._payload_from_record(record) if record is not None else None
+
+    async def _claim_turn(self, state: dict[str, Any]) -> dict[str, Any] | None:
+        """在会话锁内先写 running 幂等记录；已有记录则返回它。"""
+        session_id = state["session_id"]
+        client_msg_id = state.get("client_msg_id")
+        if client_msg_id:
+            existing = await self.ctx.repo.get_turn_by_client_msg(session_id, client_msg_id)
+            if existing is not None:
+                return self._payload_from_record(existing)
+        try:
+            await self.ctx.repo.save_turn(
+                state["turn_id"],
+                session_id,
+                state["user_id"],
+                TurnStatus.RUNNING,
+                {"client_msg_id": client_msg_id},
+                client_msg_id=client_msg_id,
+            )
+        except IntegrityError:
+            existing = await self.ctx.repo.get_turn_by_client_msg(session_id, client_msg_id or "")
+            if existing is not None:
+                return self._payload_from_record(existing)
+            raise
+        return None
 
     def _idem_key(self, session_id: str, client_msg_id: str | None) -> str:
         return f"idem:chat:{session_id}:{client_msg_id}" if client_msg_id else ""

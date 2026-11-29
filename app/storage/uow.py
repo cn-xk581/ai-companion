@@ -31,7 +31,13 @@ class TurnUnitOfWork:
         raise NotImplementedError
 
     async def save_turn(
-        self, turn_id: str, session_id: str, user_id: int, status: str, payload: dict
+        self,
+        turn_id: str,
+        session_id: str,
+        user_id: int,
+        status: str,
+        payload: dict,
+        client_msg_id: str | None = None,
     ) -> None:
         raise NotImplementedError
 
@@ -84,7 +90,13 @@ class PostgresTurnUnitOfWork(TurnUnitOfWork):
         await self.session.flush()
 
     async def save_turn(
-        self, turn_id: str, session_id: str, user_id: int, status: str, payload: dict
+        self,
+        turn_id: str,
+        session_id: str,
+        user_id: int,
+        status: str,
+        payload: dict,
+        client_msg_id: str | None = None,
     ) -> None:
         row = await self.session.get(TurnRow, turn_id)
         now = datetime.now(timezone.utc)
@@ -95,6 +107,8 @@ class PostgresTurnUnitOfWork(TurnUnitOfWork):
             self.session.add(row)
         row.status = status
         row.payload = payload
+        if client_msg_id:
+            row.client_msg_id = client_msg_id
         row.updated_at = now
         await self.session.flush()
 
@@ -122,9 +136,17 @@ class MemoryTurnUnitOfWork(TurnUnitOfWork):
         await self.repo.save_session(record)
 
     async def save_turn(
-        self, turn_id: str, session_id: str, user_id: int, status: str, payload: dict
+        self,
+        turn_id: str,
+        session_id: str,
+        user_id: int,
+        status: str,
+        payload: dict,
+        client_msg_id: str | None = None,
     ) -> None:
-        await self.repo.save_turn(turn_id, session_id, user_id, status, payload)
+        await self.repo.save_turn(
+            turn_id, session_id, user_id, status, payload, client_msg_id=client_msg_id
+        )
 
 
 def open_turn_uow(repo, relations=None) -> TurnUnitOfWork:

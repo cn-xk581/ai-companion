@@ -262,3 +262,34 @@ async def test_failed_persona_does_not_advance_relationship():
     after = await ctx.repo.get_session(session.session_id)
     assert after.score == 0
     assert after.stage.value == "stranger"
+
+
+async def test_concurrent_same_client_msg_id_runs_once():
+    import asyncio
+
+    class SlowLLM(StubLLM):
+        async def stream(self, messages, temperature=0.8, max_tokens=1024):
+            self.stream_calls.append(messages)
+            await asyncio.sleep(0.15)
+            yield self.draft
+
+    llm = SlowLLM(draft="在的，慢慢说。")
+    ctx = await make_ctx(llm)
+    service = await _service(ctx)
+    session = await service.create_session(None, 1)
+
+    async def call():
+        return await service.chat(
+            session_id=session.session_id,
+            user_id=1,
+            user_input="在吗",
+            client_msg_id="same-msg",
+        )
+
+    first, second = await asyncio.gather(call(), call())
+    assert first["turn_id"] == second["turn_id"]
+    assert len(llm.stream_calls) == 1
+    messages = await ctx.repo.recent_messages(session.session_id, 10)
+    assert [m.role for m in messages] == ["user", "assistant"]
+    turns = await ctx.repo.list_turns(session.session_id)
+    assert len(turns) == 1

@@ -185,11 +185,20 @@ class Repository(ABC):
     # ---- 轮次 ----
     @abstractmethod
     async def save_turn(
-        self, turn_id: str, session_id: str, user_id: int, status: str, payload: dict[str, Any]
+        self,
+        turn_id: str,
+        session_id: str,
+        user_id: int,
+        status: str,
+        payload: dict[str, Any],
+        client_msg_id: str | None = None,
     ) -> None: ...
 
     @abstractmethod
     async def get_turn(self, turn_id: str) -> dict[str, Any] | None: ...
+
+    @abstractmethod
+    async def get_turn_by_client_msg(self, session_id: str, client_msg_id: str) -> dict[str, Any] | None: ...
 
     @abstractmethod
     async def list_turns(self, session_id: str, limit: int = 20) -> list[dict[str, Any]]: ...
@@ -354,7 +363,13 @@ class InMemoryRepository(Repository):
         self._messages.pop(session_id, None)
 
     async def save_turn(
-        self, turn_id: str, session_id: str, user_id: int, status: str, payload: dict[str, Any]
+        self,
+        turn_id: str,
+        session_id: str,
+        user_id: int,
+        status: str,
+        payload: dict[str, Any],
+        client_msg_id: str | None = None,
     ) -> None:
         now = datetime.now(timezone.utc)
         existing = self._turns.get(turn_id)
@@ -364,12 +379,21 @@ class InMemoryRepository(Repository):
             "user_id": int(user_id),
             "status": status,
             "payload": payload,
+            "client_msg_id": client_msg_id or (existing or {}).get("client_msg_id"),
             "created_at": existing["created_at"] if existing else now,
             "updated_at": now,
         }
 
     async def get_turn(self, turn_id: str) -> dict[str, Any] | None:
         return self._turns.get(turn_id)
+
+    async def get_turn_by_client_msg(
+        self, session_id: str, client_msg_id: str
+    ) -> dict[str, Any] | None:
+        for row in self._turns.values():
+            if row.get("session_id") == session_id and row.get("client_msg_id") == client_msg_id:
+                return row
+        return None
 
     async def list_turns(self, session_id: str, limit: int = 20) -> list[dict[str, Any]]:
         rows = [t for t in self._turns.values() if t["session_id"] == session_id]
@@ -489,6 +513,7 @@ class TurnRow(Base):
     session_id: Mapped[str] = mapped_column(String(64), index=True)
     user_id: Mapped[int] = mapped_column(BigInteger, index=True)
     status: Mapped[str] = mapped_column(String(32), default="running")
+    client_msg_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     payload: Mapped[dict] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
@@ -769,7 +794,13 @@ class PostgresRepository(Repository):
 
     # ---- 轮次 ----
     async def save_turn(
-        self, turn_id: str, session_id: str, user_id: int, status: str, payload: dict[str, Any]
+        self,
+        turn_id: str,
+        session_id: str,
+        user_id: int,
+        status: str,
+        payload: dict[str, Any],
+        client_msg_id: str | None = None,
     ) -> None:
         async with self._session_factory() as session:
             row = await session.get(TurnRow, turn_id)
@@ -781,8 +812,35 @@ class PostgresRepository(Repository):
                 session.add(row)
             row.status = status
             row.payload = payload
+            if client_msg_id:
+                row.client_msg_id = client_msg_id
             row.updated_at = now
             await session.commit()
+
+    async def get_turn_by_client_msg(
+        self, session_id: str, client_msg_id: str
+    ) -> dict[str, Any] | None:
+        async with self._session_factory() as session:
+            row = (
+                await session.execute(
+                    select(TurnRow).where(
+                        TurnRow.session_id == session_id,
+                        TurnRow.client_msg_id == client_msg_id,
+                    )
+                )
+            ).scalar_one_or_none()
+        if row is None:
+            return None
+        return {
+            "turn_id": row.turn_id,
+            "session_id": row.session_id,
+            "user_id": row.user_id,
+            "status": row.status,
+            "client_msg_id": row.client_msg_id,
+            "payload": row.payload or {},
+            "created_at": row.created_at,
+            "updated_at": row.updated_at,
+        }
 
     async def get_turn(self, turn_id: str) -> dict[str, Any] | None:
         async with self._session_factory() as session:
@@ -794,6 +852,7 @@ class PostgresRepository(Repository):
             "session_id": row.session_id,
             "user_id": row.user_id,
             "status": row.status,
+            "client_msg_id": row.client_msg_id,
             "payload": row.payload or {},
             "created_at": row.created_at,
             "updated_at": row.updated_at,
