@@ -333,11 +333,15 @@ onMounted(() => {
     display: none;
   }
   /* 手机：没选会话时显示列表，选了会话显示聊天，靠返回键回来 */
-  .shell:not(.has-chat) .middle {
+  /* 人物页必须显示 main；否则 mobile 只看到左侧 rail */
+  .shell:not(.is-gallery):not(.has-chat) .middle {
     display: block;
   }
-  .shell:not(.has-chat) .main {
+  .shell:not(.is-gallery):not(.has-chat) .main {
     display: none;
+  }
+  .shell.is-gallery .main {
+    display: flex;
   }
 }
 </style>
