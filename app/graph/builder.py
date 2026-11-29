@@ -16,9 +16,9 @@ respond（完整生成 draft + reply.polish；不推送原始 token）
 safety_check（输出风控：出戏/越界/超长）
   ├─ 需人工复核 ─► human_gate（interrupt，approve/reject）
   ↓ allow / soft / block
-emit（只推送审查后的文本切片）
+persist（单事务：消息 + 会话 + 关系/记忆 + turn）
   ↓
-persist（情绪/关系推进 + 记忆抽取 + 落库）→ END
+emit（只推送已提交的最终文本切片）→ END
 ```
 """
 from __future__ import annotations
@@ -72,7 +72,7 @@ def _route_after_plan(state: dict, ctx: GraphContext) -> str:
 def _route_after_safety(state: dict, ctx: GraphContext) -> str:
     if state.get("status") == STATUS_AWAITING_REVIEW:
         return HUMAN
-    return EMIT
+    return PERSIST
 
 
 def build_graph(ctx: GraphContext, checkpointer: Any = None, interrupt_after: list[str] | None = None):
@@ -100,11 +100,11 @@ def build_graph(ctx: GraphContext, checkpointer: Any = None, interrupt_after: li
     g.add_edge(EXECUTE, RESPOND)
     g.add_edge(RESPOND, SAFETY)
     g.add_conditional_edges(
-        SAFETY, partial(_route_after_safety, ctx=ctx), {HUMAN: HUMAN, EMIT: EMIT}
+        SAFETY, partial(_route_after_safety, ctx=ctx), {HUMAN: HUMAN, PERSIST: PERSIST}
     )
-    g.add_edge(HUMAN, EMIT)
-    g.add_edge(EMIT, PERSIST)
-    g.add_edge(PERSIST, END)
+    g.add_edge(HUMAN, PERSIST)
+    g.add_edge(PERSIST, EMIT)
+    g.add_edge(EMIT, END)
 
     return g.compile(
         checkpointer=checkpointer, name="companion_turn", interrupt_after=interrupt_after or None
@@ -124,9 +124,9 @@ def topology() -> dict[str, Any]:
             [EXECUTE, RESPOND],
             [RESPOND, SAFETY],
             [SAFETY, HUMAN],
-            [SAFETY, EMIT],
-            [HUMAN, EMIT],
-            [EMIT, PERSIST],
-            [PERSIST, END],
+            [SAFETY, PERSIST],
+            [HUMAN, PERSIST],
+            [PERSIST, EMIT],
+            [EMIT, END],
         ],
     }

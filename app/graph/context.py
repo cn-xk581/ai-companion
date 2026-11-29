@@ -71,6 +71,12 @@ class GraphContext:
 
     # ---------------- 派生 SkillContext ----------------
 
+    def turn_uow(self):
+        """一轮对话的事务边界：PG 用真实事务，内存实现用快照回滚。"""
+        from app.storage.uow import open_turn_uow
+
+        return open_turn_uow(self.repo, getattr(self, "relations", None))
+
     def skill_context(self, task_id: str, user_id: str, agent: AgentProfile) -> SkillContext:
         return SkillContext(
             task_id=task_id,

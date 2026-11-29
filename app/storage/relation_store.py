@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 from abc import ABC, abstractmethod
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -22,7 +23,7 @@ from sqlalchemy import (
     select,
     update,
 )
-from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.domain.relations import (
@@ -224,7 +225,9 @@ class InMemoryRelationStore(RelationStore):
                 return rel
         return None
 
-    async def update_relation(self, relation_id: int, **fields: Any) -> Relation | None:
+    async def update_relation(
+        self, relation_id: int, *, session=None, **fields: Any
+    ) -> Relation | None:
         rel = self._relations.get(int(relation_id))
         if rel is None:
             return None
@@ -243,13 +246,13 @@ class InMemoryRelationStore(RelationStore):
         rel.updated_at = now()
         return rel
 
-    async def touch_relation(self, relation_id: int) -> None:
+    async def touch_relation(self, relation_id: int, session=None) -> None:
         rel = self._relations.get(int(relation_id))
         if rel:
             rel.total_turns += 1
             rel.last_interaction_at = now()
 
-    async def add_fact(self, **fields: Any) -> Fact:
+    async def add_fact(self, *, session=None, **fields: Any) -> Fact:
         ts = now()
         fact = Fact(
             id=self._next(),
@@ -275,7 +278,9 @@ class InMemoryRelationStore(RelationStore):
     async def get_fact(self, fact_id: int) -> Fact | None:
         return self._facts.get(int(fact_id))
 
-    async def find_active_fact(self, relation_id: int, key_norm: str) -> Fact | None:
+    async def find_active_fact(
+        self, relation_id: int, key_norm: str, session=None
+    ) -> Fact | None:
         for fact in self._facts.values():
             if (
                 fact.relation_id == int(relation_id)
@@ -285,14 +290,18 @@ class InMemoryRelationStore(RelationStore):
                 return fact
         return None
 
-    async def list_facts(self, relation_id: int, include_history: bool = False) -> list[Fact]:
+    async def list_facts(
+        self, relation_id: int, include_history: bool = False, session=None
+    ) -> list[Fact]:
         rows = [f for f in self._facts.values() if f.relation_id == int(relation_id)]
         if not include_history:
             rows = [f for f in rows if f.status in (FACT_ACTIVE, FACT_PENDING)]
         rows.sort(key=lambda f: (f.is_pinned, f.confidence, f.updated_at or now()), reverse=True)
         return rows
 
-    async def update_fact(self, fact_id: int, **fields: Any) -> None:
+    async def update_fact(
+        self, fact_id: int, *, session=None, **fields: Any
+    ) -> None:
         fact = self._facts.get(int(fact_id))
         if fact is None:
             return
@@ -301,7 +310,7 @@ class InMemoryRelationStore(RelationStore):
                 setattr(fact, key, value)
         fact.updated_at = now()
 
-    async def add_episode(self, **fields: Any) -> Episode:
+    async def add_episode(self, *, session=None, **fields: Any) -> Episode:
         ts = now()
         episode = Episode(
             id=self._next(),
@@ -413,10 +422,26 @@ class PostgresRelationStore(RelationStore):
     def __init__(self, engine: AsyncEngine) -> None:
         self._factory = async_sessionmaker(engine, expire_on_commit=False)
 
-    async def ensure_relation(self, user_id: int, character_id: int) -> Relation:
-        async with self._factory() as session:
+    @asynccontextmanager
+    async def _scope(self, session: AsyncSession | None = None):
+        if session is not None:
+            yield session
+            return
+        async with self._factory() as own:
+            try:
+                yield own
+            except Exception:
+                await own.rollback()
+                raise
+            else:
+                await own.commit()
+
+    async def ensure_relation(
+        self, user_id: int, character_id: int, session: AsyncSession | None = None
+    ) -> Relation:
+        async with self._scope(session) as s:
             row = (
-                await session.execute(
+                await s.execute(
                     select(RelationRow).where(
                         RelationRow.user_id == int(user_id),
                         RelationRow.character_id == int(character_id),
@@ -425,8 +450,8 @@ class PostgresRelationStore(RelationStore):
             ).scalar_one_or_none()
             if row is None:
                 row = RelationRow(user_id=int(user_id), character_id=int(character_id))
-                session.add(row)
-                await session.commit()
+                s.add(row)
+                await s.flush()
             return _relation(row)
 
     async def get_relation(self, relation_id: int) -> Relation | None:
@@ -446,9 +471,11 @@ class PostgresRelationStore(RelationStore):
             ).scalar_one_or_none()
         return _relation(row) if row else None
 
-    async def update_relation(self, relation_id: int, **fields: Any) -> Relation | None:
-        async with self._factory() as session:
-            row = await session.get(RelationRow, int(relation_id))
+    async def update_relation(
+        self, relation_id: int, *, session: AsyncSession | None = None, **fields: Any
+    ) -> Relation | None:
+        async with self._scope(session) as s:
+            row = await s.get(RelationRow, int(relation_id))
             if row is None:
                 return None
             for key in (
@@ -464,20 +491,22 @@ class PostgresRelationStore(RelationStore):
                 if key in fields and fields[key] is not None:
                     setattr(row, key, fields[key])
             row.updated_at = now()
-            await session.commit()
+            await s.flush()
             return _relation(row)
 
-    async def touch_relation(self, relation_id: int) -> None:
-        async with self._factory() as session:
-            row = await session.get(RelationRow, int(relation_id))
+    async def touch_relation(
+        self, relation_id: int, session: AsyncSession | None = None
+    ) -> None:
+        async with self._scope(session) as s:
+            row = await s.get(RelationRow, int(relation_id))
             if row is not None:
                 row.total_turns = int(row.total_turns or 0) + 1
                 row.last_interaction_at = now()
                 row.updated_at = now()
-                await session.commit()
+                await s.flush()
 
-    async def add_fact(self, **fields: Any) -> Fact:
-        async with self._factory() as session:
+    async def add_fact(self, *, session: AsyncSession | None = None, **fields: Any) -> Fact:
+        async with self._scope(session) as s:
             row = FactRow(
                 relation_id=int(fields["relation_id"]),
                 category=fields.get("category", "profile")[:16],
@@ -495,8 +524,8 @@ class PostgresRelationStore(RelationStore):
                 source_msg_id=fields.get("source_msg_id"),
                 last_confirmed_at=now(),
             )
-            session.add(row)
-            await session.commit()
+            s.add(row)
+            await s.flush()
             return _fact(row)
 
     async def get_fact(self, fact_id: int) -> Fact | None:
@@ -504,10 +533,12 @@ class PostgresRelationStore(RelationStore):
             row = await session.get(FactRow, int(fact_id))
         return _fact(row) if row else None
 
-    async def find_active_fact(self, relation_id: int, key_norm: str) -> Fact | None:
-        async with self._factory() as session:
+    async def find_active_fact(
+        self, relation_id: int, key_norm: str, session: AsyncSession | None = None
+    ) -> Fact | None:
+        async with self._scope(session) as s:
             row = (
-                await session.execute(
+                await s.execute(
                     select(FactRow).where(
                         FactRow.relation_id == int(relation_id),
                         FactRow.fact_key_norm == key_norm,
@@ -517,28 +548,35 @@ class PostgresRelationStore(RelationStore):
             ).scalar_one_or_none()
         return _fact(row) if row else None
 
-    async def list_facts(self, relation_id: int, include_history: bool = False) -> list[Fact]:
-        async with self._factory() as session:
+    async def list_facts(
+        self,
+        relation_id: int,
+        include_history: bool = False,
+        session: AsyncSession | None = None,
+    ) -> list[Fact]:
+        async with self._scope(session) as s:
             stmt = select(FactRow).where(FactRow.relation_id == int(relation_id))
             if not include_history:
                 stmt = stmt.where(FactRow.status.in_((FACT_ACTIVE, FACT_PENDING)))
-            rows = (await session.execute(stmt)).scalars().all()
+            rows = (await s.execute(stmt)).scalars().all()
         rows.sort(key=lambda r: (bool(r.is_pinned), r.confidence, r.updated_at), reverse=True)
         return [_fact(r) for r in rows]
 
-    async def update_fact(self, fact_id: int, **fields: Any) -> None:
-        async with self._factory() as session:
-            row = await session.get(FactRow, int(fact_id))
+    async def update_fact(
+        self, fact_id: int, *, session: AsyncSession | None = None, **fields: Any
+    ) -> None:
+        async with self._scope(session) as s:
+            row = await s.get(FactRow, int(fact_id))
             if row is None:
                 return
             for key, value in fields.items():
                 if hasattr(row, key) and value is not None:
                     setattr(row, key, value)
             row.updated_at = now()
-            await session.commit()
+            await s.flush()
 
-    async def add_episode(self, **fields: Any) -> Episode:
-        async with self._factory() as session:
+    async def add_episode(self, *, session: AsyncSession | None = None, **fields: Any) -> Episode:
+        async with self._scope(session) as s:
             row = EpisodeRow(
                 relation_id=int(fields["relation_id"]),
                 session_id=(fields.get("session_id") or "")[:64] or None,
@@ -553,8 +591,8 @@ class PostgresRelationStore(RelationStore):
                 content_hash=fields.get("content_hash") or content_hash(fields["summary"]),
                 embedding=list(fields.get("embedding") or []),
             )
-            session.add(row)
-            await session.commit()
+            s.add(row)
+            await s.flush()
             return _episode(row)
 
     async def get_episode(self, episode_id: int) -> Episode | None:

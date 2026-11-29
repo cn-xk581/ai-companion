@@ -48,6 +48,10 @@ async def test_normal_turn_persists_reply_state_and_trace():
 
     # 长期记忆沉淀
 
+    # 同一事务也提交了 turn
+    turn = await ctx.repo.get_turn(payload["turn_id"])
+    assert turn is not None and turn["status"] == "done"
+
     # Trace：LLM + Skill 都有 span，且有决策日志
     events = await ctx.repo.list_events(payload["turn_id"])
     kinds = {e.get("kind") for e in events if e.get("type") == "span"}

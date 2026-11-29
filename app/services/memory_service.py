@@ -258,6 +258,7 @@ class MemoryService:
         *,
         facts: list[dict[str, Any]] | None = None,
         episodes: list[dict[str, Any]] | None = None,
+        session=None,
     ) -> dict[str, int]:
         saved_facts = 0
         skipped = 0
@@ -268,7 +269,7 @@ class MemoryService:
             category = str(item.get("category") or "profile")
             key = str(item.get("key") or item.get("fact_key") or value)[:64]
             key_norm = fact_key_norm(category, key)
-            existing = await self.store.find_active_fact(relation_id, key_norm)
+            existing = await self.store.find_active_fact(relation_id, key_norm, session=session)
             if existing is not None:
                 if content_hash(existing.fact_value) == content_hash(value):
                     await self.store.update_fact(
@@ -276,6 +277,7 @@ class MemoryService:
                         mention_count=existing.mention_count + 1,
                         last_confirmed_at=now(),
                         confidence=min(1.0, existing.confidence + 0.05),
+                        session=session,
                     )
                     skipped += 1
                     continue
@@ -297,13 +299,14 @@ class MemoryService:
                     confidence=float(item.get("confidence", 0.9)),
                     status=FACT_ACTIVE,
                     source_msg_id=item.get("source_msg_id"),
+                    session=session,
                 )
                 await self.store.update_fact(
-                    existing.id, status=2, superseded_by=new_fact.id
+                    existing.id, status=2, superseded_by=new_fact.id, session=session
                 )
                 saved_facts += 1
                 continue
-            conflict = await self._semantic_conflict(relation_id, category, value)
+            conflict = await self._semantic_conflict(relation_id, category, value, session=session)
             if conflict is not None:
                 old_fact, merged = conflict
                 new_fact = await self.store.add_fact(
@@ -315,8 +318,11 @@ class MemoryService:
                     confidence=float(item.get("confidence", 0.85)),
                     status=FACT_ACTIVE,
                     source_msg_id=item.get("source_msg_id"),
+                    session=session,
                 )
-                await self.store.update_fact(old_fact.id, status=2, superseded_by=new_fact.id)
+                await self.store.update_fact(
+                    old_fact.id, status=2, superseded_by=new_fact.id, session=session
+                )
                 saved_facts += 1
                 continue
             await self.store.add_fact(
@@ -329,6 +335,7 @@ class MemoryService:
                 status=int(item.get("status", FACT_ACTIVE)),
                 is_pinned=bool(item.get("is_pinned", False)),
                 source_msg_id=item.get("source_msg_id"),
+                session=session,
             )
             saved_facts += 1
 
@@ -355,6 +362,7 @@ class MemoryService:
                 happened_at=item.get("happened_at") or now(),
                 source_msg_id=item.get("source_msg_id"),
                 embedding=embedding,
+                session=session,
             )
             vector_store = getattr(self.ctx, "vector_store", None)
             if vector_store is not None and embedding:
@@ -420,7 +428,7 @@ class MemoryService:
         await self.summarize_session(user_id, session_id)
 
     async def sync_relation_state(
-        self, user_id: int, session_id: str, score: float, stage: str, mood: str
+        self, user_id: int, session_id: str, score: float, stage: str, mood: str, session=None
     ) -> None:
         relation = await self.relation_for_session(user_id, session_id)
         if relation is None:
@@ -430,12 +438,13 @@ class MemoryService:
             affinity_score=max(0, min(100, int(round(score)))),
             relationship_stage=stage,
             current_mood=mood,
+            session=session,
         )
-        await self.store.touch_relation(relation.id)
+        await self.store.touch_relation(relation.id, session=session)
 
-    async def _semantic_conflict(self, relation_id: int, category: str, value: str):
+    async def _semantic_conflict(self, relation_id: int, category: str, value: str, session=None):
         """不同 key 的语义冲突：同类别 + 关键词重叠 + 否定翻转 → 合并覆盖。"""
-        facts = await self.store.list_facts(relation_id)
+        facts = await self.store.list_facts(relation_id, session=session)
         candidate_tokens = _char_set(value)
         best = None
         best_sim = 0.0

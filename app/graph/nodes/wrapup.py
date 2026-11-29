@@ -135,7 +135,10 @@ async def persist_node(state: dict, ctx: GraphContext) -> dict:
         rel_delta = 0.0
         warnings.append(f"关系推进失败：{rel_out.message}")
 
-    # ---- 3) 记忆抽取（只对正常完成的对话，失败不阻断） ----
+    # ---- 3) 记忆抽取（只对正常完成的对话，失败不阻断；先只计算，不落库） ----
+    facts: list[dict] = []
+    episodes: list[dict] = []
+    relation = None
     if ctx.settings.memory_extract_enabled and status == STATUS_DONE and safety.get("action") == "allow" and reply:
         try:
             extraction = await complete_json(
@@ -152,64 +155,11 @@ async def persist_node(state: dict, ctx: GraphContext) -> dict:
                 relation = await ctx.memory.relation_for_session(
                     state["user_id"], state["session_id"]
                 )
-                if relation is not None:
-                    await ctx.memory.remember(
-                        relation.id,
-                        state["session_id"],
-                        facts=facts,
-                        episodes=episodes,
-                    )
         except Exception as exc:  # noqa: BLE001 - 记忆失败不影响这轮对话
             logger.warning("[persist] 记忆抽取失败：%s", exc)
             warnings.append("这轮没能记住新的事（不影响回复）")
 
-    # ---- 4) 落库：消息 + 会话快照 ----
-    try:
-        await ctx.repo.append_message(session_id, ChatMessage(role="user", content=state["user_input"]))
-        if reply:
-            await ctx.repo.append_message(session_id, ChatMessage(role="assistant", content=reply))
-        from app.storage.postgres import SessionRecord
-
-        existing = await ctx.repo.get_session(session_id)
-        await ctx.repo.save_session(
-            SessionRecord(
-                session_id=session_id,
-                user_id=user_id,
-                persona=persona,
-                stage=new_stage,
-                score=round(new_score, 2),
-                mood=new_mood,
-                character_id=existing.character_id if existing else None,
-                character_version_id=existing.character_version_id if existing else None,
-                preset_id=existing.preset_id if existing else None,
-            )
-        )
-        if getattr(ctx, "memory", None) is not None and getattr(ctx, "relations", None) is not None:
-            try:
-                await ctx.memory.sync_relation_state(
-                    user_id, session_id, new_score, new_stage.value, new_mood.current_mood
-                )
-                await ctx.memory.maybe_summarize(user_id, session_id)
-            except Exception as exc:  # noqa: BLE001 - 记忆同步失败不阻断
-                logger.warning("[memory] 关系同步/摘要失败：%s", exc)
-        snapshot = json.dumps(
-            {
-                "user_id": user_id,
-                "persona": persona.model_dump(mode="json"),
-                "stage": new_stage.value,
-                "score": round(new_score, 2),
-                "mood": new_mood.model_dump(mode="json"),
-            },
-            ensure_ascii=False,
-        )
-        await ctx.cache.set(
-            f"session:{session_id}:snapshot", snapshot, ttl=ctx.settings.session_ttl_sec
-        )
-    except Exception as exc:  # noqa: BLE001
-        logger.exception("[persist] 落库失败 turn=%s", turn_id)
-        warnings.append(f"会话保存失败：{exc}")
-
-    # ---- 5) 标准输出 ----
+    # ---- 4) 先组装最终结果，再开事务 ----
     summary = tracer.summary_dict()
     summary["llm_calls"] = max(int(summary.get("llm_calls", 0)), llm_calls)
     summary["skill_calls"] = max(int(summary.get("skill_calls", 0)), skill_calls)
@@ -238,6 +188,81 @@ async def persist_node(state: dict, ctx: GraphContext) -> dict:
         "errors": list(state.get("errors") or []),
         "trace_summary": summary,
     }
+
+    # ---- 5) 一轮一个事务：消息 + 会话 + 关系/事实/情景 + turn ----
+    from app.storage.postgres import SessionRecord
+
+    existing = await ctx.repo.get_session(session_id)
+    session_record = SessionRecord(
+        session_id=session_id,
+        user_id=user_id,
+        persona=persona,
+        stage=new_stage,
+        score=round(new_score, 2),
+        mood=new_mood,
+        character_id=existing.character_id if existing else None,
+        character_version_id=existing.character_version_id if existing else None,
+        preset_id=existing.preset_id if existing else None,
+    )
+    async with ctx.turn_uow() as uow:
+        await uow.append_message(session_id, ChatMessage(role="user", content=state["user_input"]))
+        if reply:
+            await uow.append_message(session_id, ChatMessage(role="assistant", content=reply))
+        await uow.save_session(session_record)
+        if relation is not None and (facts or episodes) and getattr(ctx, "memory", None) is not None:
+            await ctx.memory.remember(
+                relation.id,
+                session_id,
+                facts=facts,
+                episodes=episodes,
+                session=uow.session,
+            )
+        if getattr(ctx, "memory", None) is not None:
+            await ctx.memory.sync_relation_state(
+                user_id,
+                session_id,
+                new_score,
+                new_stage.value,
+                new_mood.current_mood,
+                session=uow.session,
+            )
+        await uow.save_turn(
+            turn_id,
+            session_id,
+            user_id,
+            status,
+            {
+                "result": result,
+                "interrupt": None,
+                "warnings": warnings,
+                "trace_summary": summary,
+            },
+        )
+    result["turn_committed"] = True
+
+    # ---- 6) 事务外：缓存、摘要、审计 ----
+    try:
+        snapshot = json.dumps(
+            {
+                "user_id": user_id,
+                "persona": persona.model_dump(mode="json"),
+                "stage": new_stage.value,
+                "score": round(new_score, 2),
+                "mood": new_mood.model_dump(mode="json"),
+            },
+            ensure_ascii=False,
+        )
+        await ctx.cache.set(
+            f"session:{session_id}:snapshot", snapshot, ttl=ctx.settings.session_ttl_sec
+        )
+    except Exception as exc:  # noqa: BLE001 - 缓存只是派生数据
+        logger.warning("[persist] 会话快照缓存失败：%s", exc)
+    try:
+        if getattr(ctx, "memory", None) is not None and getattr(ctx, "relations", None) is not None:
+            await ctx.memory.maybe_summarize(user_id, session_id)
+    except Exception as exc:  # noqa: BLE001 - 摘要失败下一轮再试
+        logger.warning("[memory] 摘要失败：%s", exc)
+
     await tracer.decision("turn.persisted", status=status, stage=new_stage.value, score=result["score"])
     ctx.drop_tracer(turn_id)
     return {

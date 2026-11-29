@@ -342,6 +342,9 @@ class ChatService:
     ) -> dict[str, Any]:
         interrupt = _extract_interrupt(final)
         result = (final or {}).get("result")
+        turn_committed = bool((result or {}).get("turn_committed"))
+        if turn_committed and isinstance(result, dict):
+            result = {k: v for k, v in result.items() if k != "turn_committed"}
         status = str((final or {}).get("status") or TurnStatus.RUNNING)
         if interrupt is not None:
             status = TurnStatus.AWAITING_REVIEW
@@ -362,18 +365,19 @@ class ChatService:
             "interrupt": interrupt,
             "warnings": list((final or {}).get("warnings") or []),
         }
-        await self.ctx.repo.save_turn(
-            turn_id,
-            session_id,
-            user_id,
-            status,
-            {
-                "result": result,
-                "interrupt": interrupt,
-                "warnings": payload["warnings"],
-                "trace_summary": (final or {}).get("trace_summary"),
-            },
-        )
+        if not turn_committed:
+            await self.ctx.repo.save_turn(
+                turn_id,
+                session_id,
+                user_id,
+                status,
+                {
+                    "result": result,
+                    "interrupt": interrupt,
+                    "warnings": payload["warnings"],
+                    "trace_summary": (final or {}).get("trace_summary"),
+                },
+            )
         return payload
 
     async def _require_turn(self, turn_id: str, user_id: str) -> dict[str, Any]:

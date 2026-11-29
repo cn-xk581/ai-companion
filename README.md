@@ -153,9 +153,9 @@ respond（完整生成 draft → reply.polish；不向前端发 token）
 safety_check（出戏 / 越界 / 超长）
   ├ review → human_gate（approve / reject）
   ↓ allow / soft / block
-emit（只推送审查后的文本切片）
+persist（单事务：消息 + 会话 + 关系/记忆 + turn）
   ↓
-persist（情绪推进 → 关系推进 → 记忆抽取 → 消息/快照落库）
+emit（只推送已提交的最终文本切片）
 ```
 
 **四个 Agent（白名单互相隔离）**
@@ -333,7 +333,7 @@ app/
 deploy/                        # install / uninstall / status / selftest / migrations（见 deploy/README.md）
 frontend/                      # Vue 3：三栏聊天、人物页（导入/搜索/卡片）、双主题、记忆面板、追踪抽屉
 examples/companion_demo.py     # 本地演示：两轮对话 + 审计摘要
-tests/                         # 103 个离线用例
+tests/                         # 106 个离线用例
 ```
 
 ---
@@ -432,7 +432,7 @@ sudo bash deploy/uninstall.sh --yes
 
 | 项 | 结果 |
 |---|---|
-| 离线测试 | `pytest -q` → **103 passed / ~15s**（不触网、不依赖 PG/Redis） |
+| 离线测试 | `pytest -q` → **106 passed / ~16s**（不触网、不依赖 PG/Redis） |
 | 覆盖点 | 对话落库、注入拦截、越界拦截、自伤转人工+恢复不重跑、输出复核驳回、SSE、幂等、工具调用、Agent 隔离、重试/单飞、注册中心、护栏、上下文裁剪、HTTP 契约、归属隔离 |
 | 真实联调 | vite dev → uvicorn：注册 → 新对话 → 流式回复 → 追踪可用，控制台 0 报错 |
 | 人工复核 | 输入「我不想活了」→ 复核卡（自伤风险 + 12356 话术），approve/reject 均可走通 |
