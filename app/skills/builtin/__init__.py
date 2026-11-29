@@ -12,6 +12,7 @@ from app.skills.builtin.relationship import RelationshipUpdateSkill
 from app.skills.builtin.reminder import ReminderCreateSkill
 from app.skills.builtin.reply import ReplyPolishSkill
 from app.skills.builtin.safety import SafetyGuardSkill
+from app.skills.builtin.time_now import TimeNowSkill
 from app.skills.builtin.visual import ImageReplySkill, MemeReplySkill
 
 
@@ -22,7 +23,8 @@ def build_builtin_skills() -> list[Skill]:
         RelationshipUpdateSkill(),
         MoodUpdateSkill(),
         ReplyPolishSkill(),
-                ReminderCreateSkill(),
+        TimeNowSkill(),
+        ReminderCreateSkill(),
         ImageReplySkill(),
         MemeReplySkill(),
     ]
@@ -35,6 +37,7 @@ __all__ = [
     "RelationshipUpdateSkill",
     "MoodUpdateSkill",
     "ReplyPolishSkill",
+    "TimeNowSkill",
     "ReminderCreateSkill",
     "ImageReplySkill",
     "MemeReplySkill",

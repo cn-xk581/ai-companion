@@ -312,7 +312,7 @@ if [[ -f "$ENV_FILE" && "$DRY_RUN" != "1" ]]; then
 fi
 
 EXISTING_LLM_KEY=""; EXISTING_JWT=""; EXISTING_ADMIN=""; EXISTING_PG_PASS=""
-EXISTING_TTS_KEY=""; EXISTING_TTS_BASE=""
+EXISTING_TTS_KEY=""; EXISTING_TTS_BASE=""; EXISTING_MCP_SERVERS=""
 if [[ -f "$ENV_FILE" ]]; then
   EXISTING_LLM_KEY=$(env_get "$ENV_FILE" LLM_API_KEY || true)
   EXISTING_JWT=$(env_get "$ENV_FILE" JWT_SECRET || true)
@@ -320,11 +320,20 @@ if [[ -f "$ENV_FILE" ]]; then
   EXISTING_PG_PASS=$(env_get "$ENV_FILE" PG_PASSWORD || true)
   EXISTING_TTS_KEY=$(env_get "$ENV_FILE" TTS_API_KEY || true)
   EXISTING_TTS_BASE=$(env_get "$ENV_FILE" TTS_BASE_URL || true)
+  if grep -q '^MCP_SERVERS=' "$ENV_FILE"; then
+    EXISTING_MCP_SERVERS=$(env_get "$ENV_FILE" MCP_SERVERS || true)
+  fi
 fi
 
 [[ -z "$LLM_KEY" && -n "$EXISTING_LLM_KEY" ]] && LLM_KEY="$EXISTING_LLM_KEY"
 [[ -z "$TTS_KEY" && -n "$EXISTING_TTS_KEY" ]] && TTS_KEY="$EXISTING_TTS_KEY"
 [[ -z "$TTS_BASE" && -n "$EXISTING_TTS_BASE" ]] && TTS_BASE="$EXISTING_TTS_BASE"
+DEFAULT_MCP_SERVERS='[{"name":"time","command":"{python}","args":["-m","mcp_server_time"],"tools":["get_current_time","convert_time","get_time_ago"],"timeout_sec":5}]'
+if [[ -f "$ENV_FILE" ]] && grep -q '^MCP_SERVERS=' "$ENV_FILE"; then
+  MCP_SERVERS="$EXISTING_MCP_SERVERS"
+else
+  MCP_SERVERS="$DEFAULT_MCP_SERVERS"
+fi
 if [[ -n "$TTS_KEY" && -z "$TTS_BASE" ]]; then
   die "配置了 TTS_API_KEY 但缺少 TTS_BASE_URL：加 --tts-base-url，或先 unset TTS_API_KEY 关闭语音"
 fi
@@ -393,6 +402,7 @@ env_set "$ENV_FILE" TTS_MODEL "MiniMax/speech-02-hd"
 env_set "$ENV_FILE" TTS_DEFAULT_VOICE "female-shaonv"
 env_set "$ENV_FILE" TTS_MAX_CHARS "300"
 env_set "$ENV_FILE" TTS_RATE_LIMIT_PER_MIN "30"
+env_set "$ENV_FILE" MCP_SERVERS "$MCP_SERVERS"
 env_set "$ENV_FILE" REDIS_PORT "$REDIS_PORT"
 if [[ "$DRY_RUN" != "1" ]]; then
   # systemd 以 root 读取环境文件，再用 User= 降权；服务进程需要能读，故 root:group 640

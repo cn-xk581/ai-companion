@@ -86,6 +86,7 @@ class Settings(BaseSettings):
     mcp_data_dir: str = ""                    # 空 => app/mcp/data（表情包等静态目录）
     mcp_state_dir: str = "data/mcp"           # 运行期存储（提醒等），随安装目录一起清理
     mcp_http_timeout_sec: float = 3.0
+    mcp_servers: str = ""  # JSON list：标准 MCP Server（stdio）
 
     # ---- Trace / 审计 ----
     trace_enabled: bool = True

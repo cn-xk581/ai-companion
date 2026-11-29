@@ -257,7 +257,7 @@ L3 会话记忆      session_summaries    这段对话的滚动摘要 + 未完�
 |---|---|---|
 | **新角色** | 导入 PNG/JSON 卡，或调用 `POST /characters/import` | `CharacterService.import_card` |
 | **新能力** | 实现一个 `Skill`（输入/输出 Schema + 版本 + 依赖的 MCP），注册即生效 | `app/skills/base.py`、`build_builtin_skills()` |
-| **新外部资源** | 写一个 MCP adapter，声明工具 Schema，加到注册表 | `app/mcp/adapters/`、`build_default_registry` |
+| **新外部资源** | 接标准 MCP Server（`MCP_SERVERS`），或写 native adapter | `app/mcp/transport/`、`app/mcp/adapters/` |
 | **新记忆策略** | 替换 `MemoryService` 的召回/写入/压缩，或换 `RelationStore` 实现 | `app/services/memory_service.py` |
 | **新存储** | 实现 `Repository` / `RelationStore` / `VectorStore` / `ObjectStorage` 接口 | `app/storage/`、`app/memory/` |
 | **新渠道/前端** | 只依赖 HTTP + SSE，控制台只是参考实现 | `GET /api/v1/...`、`POST /api/v1/chat/stream` |
@@ -265,6 +265,21 @@ L3 会话记忆      session_summaries    这段对话的滚动摘要 + 未完�
 
 约束：Skill 只声明**与实例无关**的能力（输入输出、依赖、固有校验），
 阶段/角色/配额这类实例策略放在 Agent 白名单或编排层；记忆策略与存储通过接口替换。
+
+### 标准 MCP 协议接入
+
+除了 native adapter（calendar / image / meme），项目通过官方 MCP SDK 接入标准 stdio server：
+
+```ini
+MCP_SERVERS=[{"name":"time","command":"{python}","args":["-m","mcp_server_time"],
+"tools":["get_current_time","convert_time","get_time_ago"],"timeout_sec":5}]
+```
+
+- 启动时 `initialize` 握手，`tools/list` 动态发现工具，`tools/call` 走 JSON-RPC；
+- 工具名按 `server.tool` 命名空间注册，和 native adapter 共用 Agent 白名单、超时、重试、缓存与 Trace；
+- 标准 server 启动失败只降级该 server，不影响 API 进程；`/api/v1/mcp` 能看到 `ok/tools`；
+- 默认接官方 Time Server：`time.now` 给工具 Agent 提供时区/当前时间，用于提醒与时间问答；
+- 命令只来自配置，不接收用户输入；子进程使用最小环境变量与固定 cwd。
 
 ---
 
@@ -333,7 +348,7 @@ app/
 deploy/                        # install / uninstall / status / selftest / migrations（见 deploy/README.md）
 frontend/                      # Vue 3：三栏聊天、人物页（导入/搜索/卡片）、双主题、记忆面板、追踪抽屉
 examples/companion_demo.py     # 本地演示：两轮对话 + 审计摘要
-tests/                         # 106 个离线用例
+tests/                         # 110 个离线用例
 ```
 
 ---
@@ -432,7 +447,7 @@ sudo bash deploy/uninstall.sh --yes
 
 | 项 | 结果 |
 |---|---|
-| 离线测试 | `pytest -q` → **106 passed / ~16s**（不触网、不依赖 PG/Redis） |
+| 离线测试 | `pytest -q` → **110 passed / ~18s**（不触网、不依赖 PG/Redis） |
 | 覆盖点 | 对话落库、注入拦截、越界拦截、自伤转人工+恢复不重跑、输出复核驳回、SSE、幂等、工具调用、Agent 隔离、重试/单飞、注册中心、护栏、上下文裁剪、HTTP 契约、归属隔离 |
 | 真实联调 | vite dev → uvicorn：注册 → 新对话 → 流式回复 → 追踪可用，控制台 0 报错 |
 | 人工复核 | 输入「我不想活了」→ 复核卡（自伤风险 + 12356 话术），approve/reject 均可走通 |
