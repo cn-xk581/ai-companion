@@ -80,8 +80,10 @@ def _validate_production(settings: Settings) -> None:
         missing.append("REDIS_URL")
     if settings.vector_store_backend not in ("pgvector", "milvus"):
         missing.append("VECTOR_STORE_BACKEND（pgvector 或 milvus）")
-    if settings.embedding_backend == "hash":
-        missing.append("EMBEDDING_BACKEND（禁止 hash）")
+    if settings.embedding_backend != "openai" or not (
+        settings.embedding_api_key or settings.llm_api_key
+    ):
+        missing.append("EMBEDDING_BACKEND=openai + EMBEDDING_API_KEY")
     if settings.jwt_secret in ("", "dev-only-secret-change-me"):
         missing.append("JWT_SECRET")
     if settings.checkpoint_backend == "memory":

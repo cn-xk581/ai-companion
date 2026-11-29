@@ -16,7 +16,7 @@
 | Node | ≥ 18（仅构建前端；可用 `--no-frontend` 跳过） | `node -v` |
 | Docker | 需要 `docker` + `docker compose` v2（`--no-docker` 可跳过） | `docker compose version` |
 | 端口 | 8000（后端）、5432/6379（仅绑 127.0.0.1） | `ss -ltnp` |
-| 磁盘 | ≥ 10 GB（默认 CUDA 版 torch 较大）；加 `--torch-cpu` 可省 2 GB+，`--skip-embed` 再降到 ~1 GB | `df -h` |
+| 磁盘 | ≥ 4 GB（在线 embedding，不装 torch） | `df -h` |
 |
 | 内存 | ≥ 2 GB（bge-small 常驻约 300MB） | `free -h` |
 
@@ -45,11 +45,11 @@ sudo DATABASE_URL=postgresql+asyncpg://u:p@10.0.0.5:5432/companion \
      REDIS_URL=redis://10.0.0.6:6379/0 \
      sudo -E bash deploy/install.sh --no-docker --llm-key sk-xxx
 
-# 先跑通联调（hash 嵌入 + dev 模式，不具备生产语义）
-sudo bash deploy/install.sh --skip-embed --llm-key sk-xxx
+# 安装（在线 embedding；用 --embedding-key 指定文本向量 key）
+sudo bash deploy/install.sh --llm-key sk-xxx --embedding-key sk-xxx
 
 # 磁盘紧张 / 不需要 GPU：只装 CPU 版 torch（省 2GB+）
-sudo bash deploy/install.sh --llm-key sk-xxx --torch-cpu
+sudo bash deploy/install.sh --llm-key sk-xxx
 ```
 
 参数全表：`bash deploy/install.sh --help`。
@@ -198,13 +198,13 @@ ls /etc/nginx/sites-enabled/companion.conf /etc/systemd/system/companion.service
 | 现象 | 原因 | 处理 |
 |---|---|---|
 |
-| 装依赖时 `[Errno 28] No space left on device` | 磁盘被 pip 缓存 / CUDA 版 torch 写满 | `df -h`；清 `~/.cache/pip`、`docker system prune -af`、`journalctl --vacuum-size=200M`；重跑加 `--torch-cpu` 或 `--skip-embed` |
+| 装依赖时 `[Errno 28] No space left on device` | 磁盘被 pip 缓存 / CUDA 版 torch 写满 | `df -h`；清 `~/.cache/pip`、`docker system prune -af`、`journalctl --vacuum-size=200M`；清缓存后重跑 |
 | 安装报「端口 8000 已被占用」 | 已有服务占用 | `ss -ltnp \| grep 8000`，换 `--port` 或先停旧服务 |
 | 启动即 `PermissionError ... load_cert_chain` | asyncpg 0.32 会探测 `~/.postgresql/postgresql.crt`，服务用户 home（`/var/lib/companion`）不可进入时抛 EACCES | 新版本已自动 `chown root:companion /var/lib/companion` 并给本机库 `ssl=False`；老安装手动执行一次 chown |
 | `Application startup failed` + `表情包数据集缺失` | `app/mcp/data/memes.json` 缺失（旧 `.gitignore` 的 `data/` 把它吞了） | `git pull` 后重装；新版本缺文件只降级，不再拖垮启动 |
 | `restart counter is at N` 一直涨 | 启动失败在重启循环 | `journalctl -u companion -n 60` 看最后一次 Traceback 末尾 |
 | `docker 守护进程不可用` | Docker 未启动 | `systemctl enable --now docker` |
-| 健康检查 300s 超时 | 首次下载 bge 模型慢 / PG 未就绪 | 看 `journalctl -u companion -n 80`；或先 `--skip-embed` 联调 |
+| 健康检查 300s 超时 | 首次下载 bge 模型慢 / PG 未就绪 | 看 `journalctl -u companion -n 80`；检查在线 embedding 的 key/base_url |
 | `password authentication failed` | 旧卷里的密码与 `.env` 不一致 | 更新安装：`.env` 的 `PG_PASSWORD` 与卷内一致；或卸载重装（会删数据） |
 | `GET /` 返回 JSON 而不是页面 | `frontend/dist` 缺失 | `npm run build` 后重跑 `--upgrade` |
 | nginx 502 | 后端未启动 / 端口不符 | `systemctl status companion`；核对 nginx 里的 `__PORT__` 渲染值 |

@@ -49,8 +49,6 @@ class Settings(BaseSettings):
     embedding_dim: int = 1024
     embedding_base_url: str = ""
     embedding_api_key: str = ""
-    embedding_device: str = ""
-    hf_endpoint: str = ""
 
     # ---- 存储 ----
     database_url: str = ""       # 空 => 内存仓库

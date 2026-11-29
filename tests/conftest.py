@@ -12,7 +12,7 @@ from app.config import Settings
 from app.core.retry import policy_from_settings
 from app.core.singleflight import SingleFlight
 from app.graph.context import GraphContext
-from app.llm.embedder import HashEmbedder
+from tests.stub_embedder import StubEmbedder, _vec
 from app.mcp.client import MCPClient
 from app.mcp.registry import build_default_registry
 from app.memory.vector_store import InMemoryVectorStore
@@ -22,6 +22,18 @@ from app.skills.registry import InMemorySkillStore, SkillRegistry
 from app.storage.postgres import InMemoryRepository
 from app.storage.redis_client import InMemoryCache
 from tests.stub_llm import StubLLM
+
+
+@pytest.fixture(autouse=True)
+def _no_network_embeddings(monkeypatch):
+    """所有测试都不触网；在线 embedder 用确定性向量替代。"""
+
+    async def _fake_embed(self, texts, is_query=False):
+        return [_vec(t) for t in texts]
+
+    from app.llm.embedder import OpenAIEmbedder
+
+    monkeypatch.setattr(OpenAIEmbedder, "embed", _fake_embed)
 
 
 def make_settings(**overrides) -> Settings:
@@ -50,7 +62,7 @@ async def make_ctx(llm: StubLLM | None = None, **settings_overrides) -> GraphCon
     settings = make_settings(**settings_overrides)
     repo = InMemoryRepository()
     cache = InMemoryCache()
-    embedder = HashEmbedder()
+    embedder = StubEmbedder()
     vector_store = InMemoryVectorStore()
 
     mcp_registry = build_default_registry(settings)

@@ -33,13 +33,13 @@ DOMAIN=""
 LLM_KEY="${LLM_API_KEY:-}"
 TTS_KEY="${TTS_API_KEY:-}"
 TTS_BASE="${TTS_BASE_URL:-}"
+EMBEDDING_KEY="${EMBEDDING_API_KEY:-}"
+EMBEDDING_BASE="${EMBEDDING_BASE_URL:-}"
 LLM_BASE_URL="${LLM_BASE_URL:-https://api.deepseek.com/v1}"
 LLM_MODEL="${LLM_MODEL:-deepseek-chat}"
 PIP_INDEX="https://pypi.tuna.tsinghua.edu.cn/simple"
 NPM_REGISTRY="https://registry.npmmirror.com"
-WITH_EMBED=1
 REGISTRY_MIRROR=""
-TORCH_CPU=0
 WITH_DOCKER=1
 WITH_NGINX=1
 WITH_FRONTEND=1
@@ -66,8 +66,8 @@ usage() {
   --pip-index URL     pip 源（默认清华镜像）
   --npm-registry URL  npm 源（默认 npmmirror）
   --registry-mirror URL  配置 Docker registry 镜像（写入 /etc/docker/daemon.json 并重启 docker）
-  --torch-cpu        安装 CPU 版 torch（不拉 CUDA 依赖，省 2GB+ 磁盘）
-  --skip-embed        不装 sentence-transformers，改用 hash 嵌入 + dev 模式（仅联调用）
+  --embedding-key KEY 在线 embedding API Key（text-embedding-v4；默认复用 LLM_API_KEY）
+  --embedding-base-url URL  embedding OpenAI 兼容地址（默认复用 LLM_BASE_URL）
   --no-docker         不启动内置 PG/Redis（需自备 DATABASE_URL / REDIS_URL）
   --no-frontend       跳过前端构建（沿用已有 frontend/dist）
   --no-nginx          即使给了 --domain 也不装 nginx
@@ -100,8 +100,8 @@ while [[ $# -gt 0 ]]; do
     --llm-model) LLM_MODEL="$2"; shift 2 ;;
     --pip-index) PIP_INDEX="$2"; shift 2 ;;
     --npm-registry) NPM_REGISTRY="$2"; shift 2 ;;
-    --skip-embed) WITH_EMBED=0; shift ;;
-    --torch-cpu) TORCH_CPU=1; shift ;;
+    --embedding-key) EMBEDDING_KEY="$2"; shift 2 ;;
+    --embedding-base-url) EMBEDDING_BASE="$2"; shift 2 ;;
     --no-docker) WITH_DOCKER=0; shift ;;
     --no-frontend) WITH_FRONTEND=0; shift ;;
     --no-nginx) WITH_NGINX=0; shift ;;
@@ -243,14 +243,12 @@ if [[ "$DRY_RUN" != "1" ]] && port_in_use "$PORT"; then
     die "端口 $PORT 已被其他进程占用（ss -ltnp | grep :$PORT）；换 --port 或先停掉它"
   fi
 fi
-# 磁盘：torch + 依赖 + 镜像，默认至少 4GB 可用
+# 磁盘：Python 依赖 + 镜像，至少 2GB 可用（不再安装 torch）
 if [[ "$DRY_RUN" != "1" ]]; then
   avail_kb=$(df -Pk "$(dirname "$PREFIX")" 2>/dev/null | awk 'NR==2 {print $4}')
   avail_kb=${avail_kb:-0}
-  if (( avail_kb < 4*1024*1024 )); then
-    die "磁盘空间不足：$(dirname "$PREFIX") 仅剩 $((avail_kb/1024))MB，至少需要 4GB。先清理或用 --torch-cpu / --skip-embed"
-  elif (( avail_kb < 8*1024*1024 )); then
-    warn "磁盘仅剩 $((avail_kb/1024))MB：首次装 torch 可能占用 2~3GB，建议腾到 8GB 以上或加 --torch-cpu"
+  if (( avail_kb < 2*1024*1024 )); then
+    die "磁盘空间不足：$(dirname "$PREFIX") 仅剩 $((avail_kb/1024))MB，至少需要 2GB"
   fi
 fi
 
@@ -359,22 +357,20 @@ PG_PASSWORD="${EXISTING_PG_PASS:-$(gen_secret 16)}"
 [[ ${#JWT_SECRET} -ge 32 ]] || die "JWT_SECRET 太短"
 [[ ${#ADMIN_TOKEN} -ge 16 ]] || die "ADMIN_TOKEN 太短"
 
-if [[ "$WITH_EMBED" == "1" ]]; then
-  APP_ENV="prod"; EMBED_BACKEND="sentence-transformers"; CHECKPOINT="auto"
-else
-  APP_ENV="dev"; EMBED_BACKEND="hash"; CHECKPOINT="sqlite"
-  warn "--skip-embed：hash 嵌入 + dev 模式，仅供联调，不具备生产语义"
-fi
-# 升级时保留已有的在线 embedding 配置（text-embedding-v4 等）
-if [[ -n "$EXISTING_EMBED_BACKEND" ]]; then
-  EMBED_BACKEND="$EXISTING_EMBED_BACKEND"
+APP_ENV="prod"; CHECKPOINT="auto"; EMBED_BACKEND="openai"
+# 在线 embedding（text-embedding-v4，1024 维）；旧 hash/sentence 配置强制升级
+if [[ "$EXISTING_EMBED_BACKEND" == "openai" ]]; then
   EMBED_MODEL="${EXISTING_EMBED_MODEL:-text-embedding-v4}"
   EMBED_DIM="${EXISTING_EMBED_DIM:-1024}"
-  EMBED_BASE="$EXISTING_EMBED_BASE"
-  EMBED_KEY="$EXISTING_EMBED_KEY"
+  EMBED_BASE="${EXISTING_EMBED_BASE:-$LLM_BASE_URL}"
+  EMBED_KEY="${EXISTING_EMBED_KEY:-$LLM_KEY}"
 else
-  EMBED_MODEL="BAAI/bge-small-zh-v1.5"; EMBED_DIM="1024"; EMBED_BASE=""; EMBED_KEY=""
+  EMBED_MODEL="text-embedding-v4"
+  EMBED_DIM="1024"
+  EMBED_BASE="${EMBEDDING_BASE:-$LLM_BASE_URL}"
+  EMBED_KEY="${EMBEDDING_KEY:-$LLM_KEY}"
 fi
+
 
 if [[ "$WITH_DOCKER" == "1" ]]; then
   DB_URL="postgresql+asyncpg://${PG_USER}:${PG_PASSWORD}@127.0.0.1:${PG_PORT}/${PG_DB}"
@@ -433,13 +429,10 @@ ok ".env 已写入（root:$GROUP 640）"
 # ---------- Python ----------
 section "5/9 Python 环境（venv + 依赖）"
 if [[ "$DRY_RUN" == "1" ]]; then
-  if [[ "$TORCH_CPU" == "1" ]]; then
-    printf '  %s pip install torch --index-url https://download.pytorch.org/whl/cpu（CPU 版）\n' "${C_YELLOW}[dry-run]${C_RESET}" >&2
-  fi
-  printf '  %s %s -m venv %s/.venv && pip install -e "%s%s"\n' \
-    "${C_YELLOW}[dry-run]${C_RESET}" "$PYTHON_BIN" "$PREFIX" "$PREFIX" "$([[ $WITH_EMBED == 1 ]] && echo '[embed]')" >&2
+  printf '  %s %s -m venv %s/.venv && pip install -e "%s"\n' \
+    "${C_YELLOW}[dry-run]${C_RESET}" "$PYTHON_BIN" "$PREFIX" "$PREFIX" >&2
 else
-  # pip 缓存与临时文件放 data 目录，避免把 / 写满（torch 单个 wheel 500MB+）
+  # pip 缓存与临时文件放 data 目录，避免把 / 写满
   PIP_CACHE_DIR="$PREFIX/data/pip-cache"
   TMPDIR="$PREFIX/data/tmp"
   export PIP_CACHE_DIR TMPDIR
@@ -447,13 +440,8 @@ else
 
   [[ -x "$PREFIX/.venv/bin/python" ]] || run "$PYTHON_BIN" -m venv "$PREFIX/.venv"
   run "$PREFIX/.venv/bin/python" -m pip install --quiet --upgrade pip -i "$PIP_INDEX"
-  if [[ "$WITH_EMBED" == "1" ]]; then INSTALL_TARGET="$PREFIX[embed]"; else INSTALL_TARGET="$PREFIX"; fi
-  if [[ "$TORCH_CPU" == "1" ]]; then
-    log "安装 CPU 版 torch（不拉 CUDA 依赖，省 2GB+）"
-    run "$PREFIX/.venv/bin/python" -m pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu
-  fi
-  log "安装依赖（首次含 torch，5~15 分钟）…"
-  run_shell "'$PREFIX/.venv/bin/python' -m pip install -e '$INSTALL_TARGET' -i '$PIP_INDEX'"
+  log "安装依赖（在线 embedding，不再安装 torch/sentence-transformers）…"
+  run_shell "'$PREFIX/.venv/bin/python' -m pip install -e '$PREFIX' -i '$PIP_INDEX'"
   run env "PYTHONPATH=$PREFIX" "$PREFIX/.venv/bin/python" -c "import app.main" >/dev/null
   ok "Python 依赖就绪"
 fi
