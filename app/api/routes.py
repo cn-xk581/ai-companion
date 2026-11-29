@@ -36,7 +36,7 @@ from app.api.schemas import (
     TraceResponse,
     TurnResponse,
 )
-from app.auth.deps import AuthUser, ensure_can_chat, get_current_user
+from app.auth.deps import AuthUser, ensure_can_chat, get_current_user, get_current_user_optional
 from app.domain.companion import MOOD_LABELS, STAGE_LABELS, Persona
 from app.graph.builder import topology
 from app.graph.context import GraphContext
@@ -57,10 +57,14 @@ def _deps(request: Request) -> tuple[GraphContext, ChatService]:
     return request.app.state.ctx, request.app.state.chat
 
 
-def require_admin(
+async def require_admin(
     request: Request,
+    user: AuthUser | None = Depends(get_current_user_optional),
     x_admin_token: str = Header(default="", alias="X-Admin-Token"),
 ) -> None:
+    # 管理员账号直接放行；无账号或普通用户仍走 X-Admin-Token（兼容运维脚本）
+    if user is not None and user.is_admin:
+        return
     expected = request.app.state.ctx.settings.admin_token
     if not expected:
         raise HTTPException(status_code=403, detail="运维接口未开启：请先配置 ADMIN_TOKEN")

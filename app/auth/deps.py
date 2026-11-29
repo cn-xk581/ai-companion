@@ -22,6 +22,7 @@ class AuthUser:
     avatar: str = ""
     status: int = 1
     is_creator: bool = False
+    is_admin: bool = False
 
     @property
     def display_name(self) -> str:
@@ -62,7 +63,21 @@ async def get_current_user(
         avatar=user.avatar,
         status=user.status,
         is_creator=user.is_creator,
+        is_admin=user.is_admin,
     )
+
+
+async def get_current_user_optional(
+    request: Request,
+    credentials: HTTPAuthorizationCredentials | None = Depends(_bearer),
+) -> AuthUser | None:
+    """有有效 Bearer 就返回用户，没有/无效则返回 None（供运维接口兼容 admin token）。"""
+    if credentials is None or not credentials.credentials:
+        return None
+    try:
+        return await get_current_user(request, credentials)
+    except HTTPException:
+        return None
 
 
 def ensure_can_chat(user: AuthUser) -> None:

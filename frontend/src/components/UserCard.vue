@@ -65,7 +65,10 @@ async function saveNickname() {
       </button>
       <input ref="fileInput" type="file" accept="image/jpeg,image/png" hidden @change="onFile" />
 
-      <h2 class="name serif" title="点击修改昵称" @click="saveNickname">{{ nickname }}</h2>
+      <h2 class="name serif" title="点击修改昵称" @click="saveNickname">
+        {{ nickname }}
+        <span v-if="props.user?.is_admin" class="admin-badge">管理员</span>
+      </h2>
       <p class="id num">@{{ props.user?.username || '' }}<template v-if="userId"> · ID {{ userId }}</template></p>
       <p v-if="error" class="err">{{ error }}</p>
       <p class="note">
@@ -136,6 +139,19 @@ async function saveNickname() {
   transition: opacity 0.15s;
 }
 .avatar:hover .avatar__hint { opacity: 1; }
+.admin-badge {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 2px 7px;
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+  color: var(--accent);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 500;
+  vertical-align: 4px;
+}
+
 .name {
   margin-top: 12px;
   font-size: var(--step-2);

@@ -35,6 +35,7 @@ class UserPublic(BaseModel):
     nickname: str
     avatar: str = ""
     is_creator: bool = False
+    is_admin: bool = False
     status: int = 1
 
 

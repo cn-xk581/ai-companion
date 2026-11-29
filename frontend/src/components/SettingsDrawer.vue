@@ -1,6 +1,6 @@
 <script setup>
 import { onMounted, ref } from 'vue'
-import { api, getAdminToken, setAdminToken } from '../api'
+import { api } from '../api'
 import { THEMES, setTheme, theme } from '../store/theme'
 
 const emit = defineEmits(['close'])
@@ -11,7 +11,6 @@ const TABS = [
 ]
 
 const tab = ref('appearance')
-const adminToken = ref(getAdminToken())
 const health = ref(null)
 const msg = ref('')
 const loading = ref(false)
@@ -25,11 +24,6 @@ async function loadHealth() {
   } finally {
     loading.value = false
   }
-}
-
-function saveToken() {
-  setAdminToken(adminToken.value.trim())
-  msg.value = adminToken.value.trim() ? '运维令牌已保存在本机' : '已清除运维令牌'
 }
 
 onMounted(loadHealth)
@@ -81,16 +75,6 @@ onMounted(loadHealth)
             </button>
           </div>
 
-          <div class="token">
-            <span class="field-label">运维令牌（能力上下线用）</span>
-            <div class="token__row">
-              <input v-model="adminToken" class="field" type="password" placeholder="X-Admin-Token" />
-              <button class="btn btn--quiet btn--sm" @click="saveToken">保存</button>
-            </div>
-            <p class="token__note">
-              只存在浏览器本机；服务端需配置同名 ADMIN_TOKEN。能力开关在会话上方的「会话设置 → 能力」里。
-            </p>
-          </div>
         </template>
 
         <template v-else>

@@ -1,0 +1,2 @@
+﻿-- 011: 管理员账号（界面按角色展示能力/运维入口）
+ALTER TABLE users ADD COLUMN IF NOT EXISTS is_admin BOOLEAN NOT NULL DEFAULT FALSE;

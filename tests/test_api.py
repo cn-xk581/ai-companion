@@ -115,3 +115,19 @@ def test_chat_requires_auth():
     with _client() as client:
         resp = client.post("/api/v1/chat", json={"user_input": "在吗"})
         assert resp.status_code in (401, 403)
+
+def test_admin_user_can_toggle_skill_without_token():
+    import asyncio
+
+    with _client() as client:
+        username = f"adm_{uuid.uuid4().hex[:8]}"
+        reg = client.post("/api/v1/auth/register", json={"username": username, "password": "secret123"})
+        assert reg.status_code in (200, 201)
+        uid = reg.json()["user"]["user_id"]
+        headers = {"Authorization": f"Bearer {reg.json()['access_token']}"}
+        asyncio.run(app.state.ctx.repo.update_user(uid, is_admin=True))
+
+        ok = client.post("/api/v1/skills/meme.reply/disable", headers=headers)
+        assert ok.status_code == 200, ok.text
+        assert ok.json()["enabled"] is False
+        client.post("/api/v1/skills/meme.reply/enable", headers=headers)

@@ -52,6 +52,7 @@ def _public(user: UserRecord) -> UserPublic:
         nickname=user.nickname or user.username,
         avatar=user.avatar,
         is_creator=user.is_creator,
+        is_admin=user.is_admin,
         status=user.status,
     )
 

@@ -60,6 +60,7 @@ class UserRecord:
     nickname: str = ""
     avatar: str = ""
     is_creator: bool = False
+    is_admin: bool = False
     status: int = STATUS_NORMAL
     last_login_at: datetime | None = None
     created_at: datetime | None = None
@@ -72,6 +73,7 @@ class UserRecord:
             "nickname": self.nickname or self.username,
             "avatar": self.avatar,
             "is_creator": self.is_creator,
+            "is_admin": self.is_admin,
             "status": self.status,
         }
 
@@ -248,7 +250,7 @@ class InMemoryRepository(Repository):
         user = self._users.get(int(user_id))
         if user is None:
             return None
-        for key in ("nickname", "avatar", "is_creator", "status", "password_hash"):
+        for key in ("nickname", "avatar", "is_creator", "is_admin", "status", "password_hash"):
             if key in fields and fields[key] is not None:
                 setattr(user, key, fields[key])
         user.updated_at = datetime.now(timezone.utc)
@@ -402,6 +404,7 @@ class UserRow(Base):
     nickname: Mapped[str] = mapped_column(String(64), default="")
     avatar: Mapped[str] = mapped_column(String(512), default="")
     is_creator: Mapped[bool] = mapped_column(Boolean, default=False)
+    is_admin: Mapped[bool] = mapped_column(Boolean, default=False)
     status: Mapped[int] = mapped_column(SmallInteger, default=STATUS_NORMAL)
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
@@ -572,7 +575,7 @@ class PostgresRepository(Repository):
             row = await session.get(UserRow, int(user_id))
             if row is None:
                 return None
-            for key in ("nickname", "avatar", "is_creator", "status", "password_hash"):
+            for key in ("nickname", "avatar", "is_creator", "is_admin", "status", "password_hash"):
                 if key in fields and fields[key] is not None:
                     setattr(row, key, fields[key])
             row.updated_at = datetime.now(timezone.utc)
@@ -848,6 +851,7 @@ def _user(row: UserRow) -> UserRecord:
         nickname=row.nickname or row.username,
         avatar=row.avatar or "",
         is_creator=bool(row.is_creator),
+        is_admin=bool(row.is_admin),
         status=int(row.status or STATUS_NORMAL),
         last_login_at=row.last_login_at,
         created_at=row.created_at,

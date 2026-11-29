@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
-import { api, getAdminToken } from '../api'
+import { api } from '../api'
+import { auth } from '../store/auth'
 import { stageLabel, moodLabel, moodEmoji } from '../constants'
 
 const props = defineProps({
@@ -9,11 +10,14 @@ const props = defineProps({
 })
 const emit = defineEmits(['close', 'persona', 'reset', 'synced'])
 
-const TABS = [
+const BASE_TABS = [
   { id: 'persona', label: '人设' },
   { id: 'memory', label: '记忆' },
-  { id: 'skills', label: '能力' },
 ]
+const isAdmin = computed(() => !!auth.user?.is_admin)
+const TABS = computed(() =>
+  isAdmin.value ? [...BASE_TABS, { id: 'skills', label: '能力' }] : BASE_TABS,
+)
 
 const tab = ref('persona')
 const persona = ref({ ...(props.detail?.persona || {}) })
@@ -135,10 +139,6 @@ async function deleteEpisode(episode) {
 
 
 async function toggleSkill(skill) {
-  if (!getAdminToken()) {
-    msg.value = '能力开关是运维项：先在左下角「设置 → 外观」里填运维令牌'
-    return
-  }
   busy.value = skill.name
   msg.value = ''
   try {
@@ -146,7 +146,7 @@ async function toggleSkill(skill) {
     skill.enabled = res.enabled
     msg.value = `${skill.name} 已${res.enabled ? '上线' : '下线'}（全局生效）`
   } catch (e) {
-    msg.value = e.status === 403 ? '运维令牌无效或未配置' : e.message || '操作失败'
+    msg.value = e.status === 403 ? '当前账号没有管理权限' : e.message || '操作失败'
   } finally {
     busy.value = ''
   }
