@@ -1,6 +1,7 @@
 """羁绊记忆服务：召回、写入、冲突覆盖、遗忘归档。"""
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import math
@@ -60,6 +61,7 @@ class MemoryService:
     def __init__(self, ctx, store: RelationStore) -> None:
         self.ctx = ctx
         self.store = store
+        self._fact_vectors: dict[str, list[float]] = {}
 
     # ---------------- 关系 ----------------
 
@@ -129,13 +131,13 @@ class MemoryService:
         if summary and summary.summary:
             lines.append(f"上次聊到：{summary.summary[:240]}")
 
+        query_vec = await self._embed_query(query)
         facts = await self.store.list_facts(relation_id)
         facts = [f for f in facts if f.status in (FACT_ACTIVE, FACT_PENDING)]
-        facts.sort(key=lambda f: (f.is_pinned, f.status == FACT_ACTIVE, f.confidence), reverse=True)
-        for fact in facts[: self._facts_max]:
+        selected_facts = await self._select_facts(facts, query, query_vec, self._facts_max)
+        for fact in selected_facts:
             lines.append(fact.fact_value)
 
-        query_vec = await self._embed_query(query)
         episodes = await self.store.list_episodes(relation_id, limit=80)
         semantic: dict[int, float] = {}
         vector_store = getattr(self.ctx, "vector_store", None)
@@ -168,6 +170,74 @@ class MemoryService:
         if used:
             await self._touch_episodes([ep.id for ep in used])
         return self._fit_budget(lines)[:limit]
+
+    async def _select_facts(
+        self, facts: list[Fact], query: str, query_vec: list[float], limit: int
+    ) -> list[Fact]:
+        if not facts:
+            return []
+        relevance = await self._fact_relevance(facts, query, query_vec)
+        current = now()
+        scored: list[tuple[float, Fact]] = []
+        for fact in facts:
+            reference = fact.last_confirmed_at or fact.updated_at or fact.created_at or current
+            age_days = max(0.0, (current - reference).total_seconds() / 86400)
+            freshness = math.exp(-math.log(2) * age_days / 30)
+            importance = min(1.0, 0.5 + 0.5 * min(fact.mention_count / 5, 1.0))
+            pinned = 1.0 if fact.is_pinned else 0.0
+            score = (
+                0.35 * relevance.get(fact.id, 0.0)
+                + 0.20 * importance
+                + 0.15 * freshness
+                + 0.15 * max(0.0, min(fact.confidence, 1.0))
+                + 0.15 * pinned
+            )
+            if fact.is_pinned:
+                score += 1.0  # pinned 固定保留，先于普通 fact
+            scored.append((score, fact))
+        scored.sort(key=lambda pair: pair[0], reverse=True)
+        return [fact for _, fact in scored[:limit]]
+
+    async def _fact_relevance(
+        self, facts: list[Fact], query: str, query_vec: list[float]
+    ) -> dict[int, float]:
+        embedder = getattr(self.ctx, "embedder", None)
+        vectors: dict[int, list[float]] = {}
+        if query_vec and embedder is not None:
+            missing: list[Fact] = []
+            for fact in facts:
+                text = self._fact_text(fact)
+                key = hashlib.sha1(text.encode("utf-8")).hexdigest()
+                cached = self._fact_vectors.get(key)
+                if cached is not None:
+                    vectors[fact.id] = cached
+                else:
+                    missing.append(fact)
+            if missing:
+                try:
+                    embedded = await embedder.embed([self._fact_text(f) for f in missing])
+                    for fact, vec in zip(missing, embedded):
+                        key = hashlib.sha1(self._fact_text(fact).encode("utf-8")).hexdigest()
+                        self._fact_vectors[key] = list(vec)
+                        vectors[fact.id] = list(vec)
+                except Exception:  # noqa: BLE001 - 向量失败降级关键词
+                    pass
+        result: dict[int, float] = {}
+        for fact in facts:
+            vec = vectors.get(fact.id) or []
+            relevance = _cosine(query_vec, vec) if query_vec and vec else 0.0
+            if relevance <= 0:
+                text = self._fact_text(fact)
+                relevance = max(
+                    _jaccard(_char_set(query), _char_set(text)),
+                    _jaccard(_bigrams(query), _bigrams(text)),
+                )
+            result[fact.id] = max(0.0, min(1.0, relevance))
+        return result
+
+    @staticmethod
+    def _fact_text(fact: Fact) -> str:
+        return f"{fact.category} {fact.fact_key} {fact.fact_value}"
 
     @property
     def _facts_max(self) -> int:

@@ -445,3 +445,38 @@ def test_repeated_message_does_not_increase_affinity():
         assert repeated.delta < 0
 
     asyncio.run(run())
+
+def test_fact_recall_prioritizes_query_relevant_fact():
+    async def run():
+        repo = InMemoryRepository()
+        await _session(repo)
+        store = InMemoryRelationStore()
+
+        class FakeEmbedder:
+            async def embed(self, texts, is_query=False):
+                return [
+                    [1.0, 0.0] if ("生日" in t or "3月2日" in t) else [0.0, 1.0]
+                    for t in texts
+                ]
+
+        ctx = SimpleNamespace(
+            repo=repo,
+            settings=SimpleNamespace(memory_top_k=5),
+            embedder=FakeEmbedder(),
+        )
+        service = MemoryService(ctx, store)
+        relation = await service.relation_for_session(1, "s1")
+
+        facts = [
+            {"category": "preference", "key": f"food.{i}", "value": f"喜欢吃第{i}种东西", "confidence": 1.0}
+            for i in range(8)
+        ]
+        facts.append(
+            {"category": "profile", "key": "birthday", "value": "3月2日", "confidence": 0.7}
+        )
+        await service.remember(relation.id, "s1", facts=facts)
+
+        lines = await service.recall(relation.id, "s1", "我生日是哪天", limit=12)
+        assert any("3月2日" in line for line in lines)
+
+    asyncio.run(run())
