@@ -101,14 +101,3 @@ def check_budget(
         guard["trips"] = [*guard.get("trips", []), reason]
         return guard, reason
     return guard, None
-
-
-def guard_snapshot(guard: dict) -> dict:
-    """给 /trace 与结果里用的只读快照。"""
-    guard = guard or {}
-    return {
-        "elapsed_sec": round(time.time() - float(guard.get("started_at") or time.time()), 1),
-        "signatures": len(guard.get("signatures") or {}),
-        "no_progress": int(guard.get("no_progress", 0)),
-        "trips": list(guard.get("trips") or []),
-    }

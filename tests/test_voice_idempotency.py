@@ -1,11 +1,9 @@
-﻿"""TTS 幂等：同一用户同一段文本并发只允许一个请求。"""
+"""TTS 幂等：同一用户同一段文本并发只允许一个请求。"""
 from __future__ import annotations
 
 import asyncio
 import tempfile
 from types import SimpleNamespace
-
-import pytest
 
 from app.services.voice_service import SpeechBusyError, VoiceService
 from app.storage.object_store import LocalStorage

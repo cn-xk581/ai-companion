@@ -148,8 +148,8 @@ async def create_session(
     _, service = _deps(request)
     try:
         record = await service.create_session(
-        req.session_id, user.user_id, greeting=req.greeting or "", preset_id=req.preset_id or ""
-    )
+            req.session_id, user.user_id, greeting=req.greeting or "", preset_id=req.preset_id or ""
+        )
     except SessionOwnershipError as exc:
         raise HTTPException(status_code=403, detail=str(exc))
     return _detail(record)

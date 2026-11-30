@@ -24,10 +24,6 @@ class AuthUser:
     is_creator: bool = False
     is_admin: bool = False
 
-    @property
-    def display_name(self) -> str:
-        return self.nickname or self.username
-
 
 async def get_current_user(
     request: Request,

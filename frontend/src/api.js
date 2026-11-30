@@ -7,7 +7,7 @@ const REFRESH_KEY = 'companion_refresh'
 const USER_KEY = 'companion_user'
 const ADMIN_KEY = 'companion_admin_token'
 
-export function getToken() {
+function getToken() {
   return readItem(ACCESS_KEY) || ''
 }
 export function setToken(token) {
@@ -16,7 +16,7 @@ export function setToken(token) {
 export function clearToken() {
   removeItem(ACCESS_KEY)
 }
-export function getRefreshToken() {
+function getRefreshToken() {
   return readItem(REFRESH_KEY) || ''
 }
 export function setRefreshToken(token) {
@@ -38,12 +38,8 @@ export function setStoredUser(user) {
 export function clearStoredUser() {
   removeItem(USER_KEY)
 }
-export function getAdminToken() {
+function getAdminToken() {
   return readItem(ADMIN_KEY) || ''
-}
-export function setAdminToken(token) {
-  if (token) writeItem(ADMIN_KEY, token)
-  else removeItem(ADMIN_KEY)
 }
 
 let refreshing = null
@@ -199,7 +195,6 @@ export const api = {
   updateMemoryEpisode: (id, body) =>
     request(`/memory/episodes/${id}`, { method: 'PATCH', body }),
   deleteMemoryEpisode: (id) => request(`/memory/episodes/${id}`, { method: 'DELETE' }),
-  deleteMemory: (memoryId) => request(`/memories/${encodeURIComponent(memoryId)}`, { method: 'DELETE' }),
 
   getTurn: (turnId) => request(`/turns/${encodeURIComponent(turnId)}`),
   resumeTurn: (turnId, decision, feedback = '') =>

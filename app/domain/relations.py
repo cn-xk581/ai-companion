@@ -135,10 +135,6 @@ def retention_score(
     return 0.4 * recency + 0.3 * max(0, min(importance, 10)) / 10 + 0.3 * max(0.0, min(relevance, 1.0))
 
 
-def summary_line(fact: "Fact") -> str:
-    return f"{fact.fact_value}"
-
-
 __all__ = [
     "FACT_PENDING",
     "FACT_ACTIVE",

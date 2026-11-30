@@ -58,16 +58,6 @@ class MCPResult:
     attempts: int = 1
     latency_ms: float = 0.0
 
-    def as_dict(self) -> dict[str, Any]:
-        return {
-            "tool": self.tool,
-            "data": self.data,
-            "cached": self.cached,
-            "deduped": self.deduped,
-            "attempts": self.attempts,
-            "latency_ms": self.latency_ms,
-        }
-
 
 class MCPAdapter(ABC):
     """外部资源适配器基类：一个适配器对接一个外部系统，暴露若干 ToolSpec。"""

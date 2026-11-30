@@ -5,7 +5,7 @@ import json
 from typing import Any
 
 from app.core.errors import TransientError
-from app.llm.base import ImageResult, LLMClient, LLMResult
+from app.llm.base import LLMClient, LLMResult
 
 
 class StubLLM(LLMClient):
@@ -57,6 +57,3 @@ class StubLLM(LLMClient):
             raise TransientError("stub: 流式失败")
         for i in range(0, len(self.draft), 4):
             yield self.draft[i : i + 4]
-
-    async def generate_image(self, prompt: str, style: str | None = None) -> ImageResult:
-        return ImageResult(url="http://stub.local/x.png")

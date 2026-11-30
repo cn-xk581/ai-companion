@@ -1,4 +1,4 @@
-﻿"""羁绊记忆：冲突覆盖 / 强化 / 遗忘 / 隔离 / 分组。"""
+"""羁绊记忆：冲突覆盖 / 强化 / 遗忘 / 隔离 / 分组。"""
 from __future__ import annotations
 
 import asyncio
@@ -484,7 +484,7 @@ def test_fact_recall_prioritizes_query_relevant_fact():
 def test_incremental_summary_keeps_pointer_and_version():
     async def run():
         repo = InMemoryRepository()
-        record = await _session(repo)
+        await _session(repo)
         store = InMemoryRelationStore()
 
         class SummaryLLM:
@@ -503,7 +503,7 @@ def test_incremental_summary_keeps_pointer_and_version():
         llm = SummaryLLM()
         ctx = SimpleNamespace(repo=repo, settings=SimpleNamespace(memory_top_k=5), llm=llm)
         service = MemoryService(ctx, store)
-        relation = await service.relation_for_session(1, "s1")
+        await service.relation_for_session(1, "s1")
 
         from app.domain.companion import ChatMessage
 

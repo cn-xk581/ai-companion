@@ -1,6 +1,7 @@
 """对话 LLM 客户端实现：OpenAI 兼容接口（DeepSeek / Qwen / Moonshot / OpenAI ...）。
 
-注意：embedding 已解耦到 app.llm.embedder，本文件只负责对话/文生图。
+注意：embedding 已解耦到 app.llm.embedder；文生图走 MCP 适配器（app.mcp.adapters.image_gen），
+本文件只负责对话。
 """
 from __future__ import annotations
 
@@ -9,7 +10,7 @@ from typing import Any
 
 from openai import AsyncOpenAI
 
-from app.llm.base import ImageResult, LLMClient, LLMResult, ToolCall
+from app.llm.base import LLMClient, LLMResult, ToolCall
 
 
 def _parse_tool_args(raw: Any) -> dict:
@@ -29,11 +30,9 @@ class OpenAILLMClient(LLMClient):
         api_key: str,
         base_url: str | None = None,
         model: str = "deepseek-chat",
-        image_model: str | None = None,
     ):
         self._client = AsyncOpenAI(api_key=api_key or "sk-void", base_url=base_url or None)
         self.model = model
-        self.image_model = image_model or None
 
     async def complete(
         self,
@@ -91,18 +90,6 @@ class OpenAILLMClient(LLMClient):
             if delta and delta.content:
                 yield delta.content
 
-    async def generate_image(self, prompt: str, style: str | None = None) -> ImageResult:
-        if not self.image_model:
-            return ImageResult(error="image model not configured（请在 .env 配置 IMAGE_MODEL）")
-        try:
-            full_prompt = f"{prompt}，风格：{style}" if style else prompt
-            resp = await self._client.images.generate(
-                model=self.image_model, prompt=full_prompt, size="1024x1024", n=1
-            )
-            return ImageResult(url=resp.data[0].url)
-        except Exception as exc:  # noqa: BLE001
-            return ImageResult(error=str(exc))
-
 
 class UnavailableLLM(LLMClient):
     """未配置 LLM_API_KEY 时的占位实现。
@@ -125,6 +112,3 @@ class UnavailableLLM(LLMClient):
 
         raise TransientError("LLM 未配置：请设置 LLM_API_KEY")
         yield ""  # pragma: no cover
-
-    async def generate_image(self, prompt: str, style: str | None = None) -> ImageResult:
-        return ImageResult(error="LLM 未配置")

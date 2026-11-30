@@ -74,7 +74,3 @@ export function initTheme() {
   theme.pinned = !!saved
   paint(theme.id)
 }
-
-export function toggleTheme() {
-  setTheme(theme.id === 'night' ? 'day' : 'night')
-}

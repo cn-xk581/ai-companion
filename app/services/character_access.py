@@ -40,10 +40,6 @@ def can_export(char: CharacterRecord, user_id: int) -> bool:
     return _is_owner(char, user_id)
 
 
-def can_delete(char: CharacterRecord, user_id: int) -> bool:
-    return _is_owner(char, user_id)
-
-
 class CharacterAccess:
     def __init__(self, store: CharacterStore) -> None:
         self.store = store
@@ -75,10 +71,4 @@ class CharacterAccess:
         char = await self.require_view(user_id, character_id, is_admin)
         if not can_export(char, user_id):
             raise PermissionError("只能导出自己导入的角色")
-        return char
-
-    async def require_delete(self, user_id: int, character_id: int) -> CharacterRecord:
-        char = await self.require_view(user_id, character_id)
-        if not can_delete(char, user_id):
-            raise PermissionError("只能删除自己导入的角色")
         return char

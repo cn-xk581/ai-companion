@@ -112,25 +112,6 @@ def build_planner_messages(
     ]
 
 
-def build_reply_messages(
-    *,
-    system: str,
-    history: list[dict[str, str]],
-    user_input: str,
-    summary: str = "",
-) -> list[dict[str, str]]:
-    messages: list[dict[str, str]] = [{"role": "system", "content": system}]
-    if summary:
-        messages.append({"role": "system", "content": f"【更早的对话摘要】\n{summary}"})
-    for item in history:
-        role = "user" if item.get("role") == "user" else "assistant"
-        content = str(item.get("content") or "").strip()
-        if content:
-            messages.append({"role": role, "content": content})
-    messages.append({"role": "user", "content": user_input})
-    return messages
-
-
 def build_extract_messages(
     *, persona: Persona, user_input: str, reply: str
 ) -> list[dict[str, str]]:

@@ -12,7 +12,6 @@
 from __future__ import annotations
 
 from app.agents.models import AgentProfile
-from app.core.errors import NotFoundError
 
 INTAKE_AGENT = AgentProfile(
     id="companion_intake",
@@ -65,13 +64,6 @@ _AGENTS: dict[str, AgentProfile] = {
 }
 
 
-def get_agent(agent_id: str) -> AgentProfile:
-    agent = _AGENTS.get(agent_id)
-    if agent is None:
-        raise NotFoundError(f"未知 Agent：{agent_id}", detail={"agent": agent_id})
-    return agent
-
-
 def list_agents() -> list[AgentProfile]:
     return list(_AGENTS.values())
 
@@ -82,6 +74,5 @@ __all__ = [
     "REPLIER_AGENT",
     "TOOLS_AGENT",
     "STATE_AGENT",
-    "get_agent",
     "list_agents",
 ]

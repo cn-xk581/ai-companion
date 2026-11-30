@@ -20,13 +20,3 @@ class TurnPlan(BaseModel):
     thoughts: str = Field(default="", max_length=400)
     tone_hint: str = Field(default="", max_length=60)
     tool_calls: list[PlannedToolCall] = Field(default_factory=list, max_length=3)
-
-    @property
-    def need_tool(self) -> bool:
-        return bool(self.tool_calls)
-
-
-REPAIR_HINT = (
-    "上一次输出不符合约定。只输出一个 JSON 对象，字段：thoughts(string)、tone_hint(string)、"
-    "tool_calls(array of {skill,args,reason})。skill 只能从给定清单里选；不需要工具就给空数组。"
-)

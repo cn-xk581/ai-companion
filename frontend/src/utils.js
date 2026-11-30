@@ -31,27 +31,3 @@ export function truncate(text, n = 24) {
   const clean = String(text).replace(/\s+/g, ' ').trim()
   return clean.length > n ? clean.slice(0, n) + '…' : clean
 }
-
-const AVATAR_COLORS = [
-  '#6b7a8f', '#8a6f63', '#5f7a6a', '#7a6a86',
-  '#87695f', '#4f6f7a', '#7d7a5f', '#6a6a7a',
-]
-
-export function avatarColor(seed = '') {
-  let h = 0
-  for (let i = 0; i < seed.length; i++) h = (h * 31 + seed.charCodeAt(i)) >>> 0
-  return AVATAR_COLORS[h % AVATAR_COLORS.length]
-}
-
-export function defaultPersona() {
-  return {
-    name: '小柔',
-    age: 22,
-    personality: '温柔、有点小傲娇，会在乎对方但嘴硬，偶尔撒娇',
-    speaking_style: '口语化、带点俏皮，喜欢用语气词（哼、嘛、呀），生气时话变少',
-    background: '都市白领，喜欢猫、奶茶和深夜电影',
-    likes: ['猫', '奶茶', '深夜电影'],
-    dislikes: ['被敷衍', '被鸽'],
-    boundaries: ['不聊政治', '不提供医疗建议'],
-  }
-}

@@ -23,7 +23,7 @@ async def main() -> None:
     if not isinstance(repo, PostgresRepository):
         raise SystemExit("pgvector 验证需要 DATABASE_URL 指向 PostgreSQL")
 
-    print(f"[1/5] 建表（sessions/users/chat_history/memories）...")
+    print("[1/5] 建表（sessions/users/chat_history/memories）...")
     await repo.init_db()
 
     print(f"[2/5] 加载嵌入模型（backend={settings.embedding_backend}）...")

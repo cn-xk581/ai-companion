@@ -13,6 +13,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -188,18 +189,14 @@ async def lifespan(app: FastAPI):
         ctx.memory = app.state.memory
 
         async def _memory_janitor() -> None:
-            import asyncio as _asyncio
-
             while True:
-                await _asyncio.sleep(24 * 3600)
+                await asyncio.sleep(24 * 3600)
                 try:
                     await app.state.memory.daily_maintenance()
                 except Exception as exc:  # noqa: BLE001
                     logger.warning("memory janitor failed: %s", exc)
 
-        import asyncio as _asyncio
-
-        app.state.memory_janitor = _asyncio.create_task(_memory_janitor())
+        app.state.memory_janitor = asyncio.create_task(_memory_janitor())
 
         logger.info(
             "%s started (env=%s, checkpoint=%s, skills=%d, mcp_tools=%d)",

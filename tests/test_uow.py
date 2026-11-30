@@ -1,4 +1,4 @@
-﻿"""Unit of Work：消息 / 会话 / 关系写入要么全成，要么全回滚。"""
+"""Unit of Work：消息 / 会话 / 关系写入要么全成，要么全回滚。"""
 from __future__ import annotations
 
 import pytest
@@ -21,7 +21,7 @@ async def test_uow_rolls_back_messages_and_session():
     ctx.memory = MemoryService(ctx, ctx.relations)
     repo: InMemoryRepository = ctx.repo
     service = ChatService(ctx, build_graph(ctx, InMemorySaver()), {"backend": "memory"})
-    session = await service.create_session("uow-s1", 1)
+    await service.create_session("uow-s1", 1)
     record = await repo.get_session("uow-s1")
     original_score = record.score
 

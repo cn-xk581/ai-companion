@@ -34,11 +34,6 @@ class AgentProfile(BaseModel):
 
         return match_allow(name, self.allowed_skills)
 
-    def can_use_mcp(self, tool: str) -> bool:
-        from app.mcp.models import match_allow
-
-        return match_allow(tool, self.allowed_mcp)
-
     def public(self) -> dict:
         return {
             "id": self.id,

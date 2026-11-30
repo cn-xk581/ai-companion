@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import base64
 import binascii
-import hashlib
 import io
 import json
 import struct
@@ -319,8 +318,3 @@ def build_export_card(
         data.pop("character_book", None)
 
     return {"spec": "chara_card_v3", "spec_version": "3.0", "data": data}
-
-
-def card_fingerprint(card: dict[str, Any]) -> str:
-    blob = json.dumps(card, ensure_ascii=False, sort_keys=True).encode("utf-8")
-    return hashlib.sha256(blob).hexdigest()[:16]

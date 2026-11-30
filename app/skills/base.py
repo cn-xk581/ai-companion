@@ -115,6 +115,3 @@ class Skill(ABC):
     @abstractmethod
     async def run(self, payload: Any, sctx: SkillContext) -> Any:
         """执行主体。payload 已经过 Input 模型校验；返回值会过 Output 模型校验。"""
-
-    def __repr__(self) -> str:  # pragma: no cover
-        return f"<Skill {self.name} v{self.version}>"

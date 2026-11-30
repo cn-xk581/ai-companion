@@ -108,43 +108,6 @@ async def complete_json(
         return LLMJsonResult(data=parse_json_object(content), usage=result.usage or {}, attempts=attempts["n"])
 
 
-async def complete_text(
-    *,
-    ctx,
-    tracer: Tracer,
-    messages: list[dict[str, str]],
-    temperature: float,
-    max_tokens: int,
-    purpose: str,
-    model: str = "",
-) -> str:
-    """生成自然语言（只用于最终解释，不参与结构化决策）。"""
-
-    async def _once():
-        parts: list[str] = []
-        async for token in ctx.llm.stream(
-            messages, temperature=temperature, max_tokens=max_tokens
-        ):
-            parts.append(token)
-        return "".join(parts)
-
-    async with tracer.span(
-        f"llm.{purpose}",
-        "llm",
-        model=model or getattr(ctx.llm, "model", ""),
-        temperature=temperature,
-        prompt_preview=messages[-1]["content"],
-    ) as box:
-        text = await call_with_retry(
-            _once,
-            policy=RetryPolicy(max_attempts=2, base_delay=0.4, max_delay=4.0),
-            label=f"llm:{purpose}",
-        )
-        tracer.record_llm({}, model=model)  # 流式接口没有 usage，按 0 记账并标注
-        box.update({"response_preview": text, "tokens_in": None, "tokens_out": None})
-        return (text or "").strip()
-
-
 async def stream_tokens(
     *,
     ctx,

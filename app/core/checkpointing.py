@@ -18,7 +18,6 @@
 from __future__ import annotations
 
 import logging
-import os
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -107,7 +106,3 @@ async def open_checkpointer(settings) -> AsyncIterator[CheckpointerHandle]:
 def thread_config(task_id: str, user_id: str) -> dict[str, Any]:
     """线程隔离：user 前缀防止不同租户猜 task_id 拿到别人的检查点。"""
     return {"configurable": {"thread_id": f"{user_id}:{task_id}"}}
-
-
-def checkpoint_env_hint() -> str:
-    return os.environ.get("CHECKPOINT_BACKEND", "auto")

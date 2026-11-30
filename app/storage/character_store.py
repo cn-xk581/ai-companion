@@ -130,9 +130,6 @@ class CharacterStore(ABC):
     async def get_current_version(self, character_id: int) -> VersionRecord | None: ...
 
     @abstractmethod
-    async def list_versions(self, character_id: int, limit: int = 50) -> list[VersionRecord]: ...
-
-    @abstractmethod
     async def save_lorebook(self, character_id: int, book: dict[str, Any] | None) -> dict[str, Any] | None: ...
 
     @abstractmethod
@@ -275,11 +272,6 @@ class InMemoryCharacterStore(CharacterStore):
         if char is None or not char.current_version_id:
             return None
         return self._versions.get(int(char.current_version_id))
-
-    async def list_versions(self, character_id: int, limit: int = 50) -> list[VersionRecord]:
-        rows = [v for v in self._versions.values() if v.character_id == int(character_id)]
-        rows.sort(key=lambda v: v.version_no, reverse=True)
-        return rows[:limit]
 
     async def save_lorebook(self, character_id: int, book: dict[str, Any] | None) -> dict[str, Any] | None:
         if not book:
@@ -586,18 +578,6 @@ class PostgresCharacterStore(CharacterStore):
                 return None
             row = await session.get(CharacterVersionRow, int(char.current_version_id))
         return _version(row) if row else None
-
-    async def list_versions(self, character_id: int, limit: int = 50) -> list[VersionRecord]:
-        async with self._factory() as session:
-            rows = (
-                await session.execute(
-                    select(CharacterVersionRow)
-                    .where(CharacterVersionRow.character_id == int(character_id))
-                    .order_by(CharacterVersionRow.version_no.desc())
-                    .limit(limit)
-                )
-            ).scalars().all()
-        return [_version(r) for r in rows]
 
     async def save_lorebook(self, character_id: int, book: dict[str, Any] | None) -> dict[str, Any] | None:
         async with self._factory() as session:

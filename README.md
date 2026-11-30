@@ -1,474 +1,375 @@
-# Companion Platform · 陪伴 Agent 平台
+# Companion Platform · 长期记忆对话 Agent 平台
 
-> 自托管的长期记忆对话 Agent 平台：**角色可导入、记忆会演化、执行可恢复、能力可插拔**。
+> 一个面向长期陪伴场景的全栈对话 Agent 个人项目：以 LangGraph 组织单轮执行，以结构化事实、情景记忆和增量摘要维持长期上下文，并提供角色注册、Skill/MCP 扩展、人工复核、语音和可视化调试控制台。
 
-**定位**
+本项目不是单纯的提示词聊天页，也不是多个自主 Agent 相互协作的系统。当前的四个 `AgentProfile` 主要用于划分 Skill/MCP 权限和调用预算。
 
-- **产品**：面向「多角色、长期陪伴」场景的平台底座，不是单个聊天应用；
-- **工程**：Runtime（会话执行）+ Memory Engine（三层记忆）+ Character Registry（角色注册表）
-  + Extension（Skill/MCP）+ Console（调试与运营界面）；
-- **形态**：单机可跑，接口与存储按多副本设计；前端是参考控制台，也可以只接 HTTP/SSE。
+本文档按当前源码区分 **已完整实现 / 部分实现 / 仅存储兼容 / 规划中**。其中“已完整实现”表示代码路径和接口闭环存在，不代表已经过大规模生产验证。
 
-**规模**：79 个 Python 文件 / 约 10.6k 行；21 个前端源文件；92 个离线用例；8 个业务 Skill / 4 个 Agent / 3 个 MCP 适配器。
+![参考控制台](frontend/docs/screens/chat-night-review.png)
 
-![夜灯主题 · 人工复核](frontend/docs/screens/chat-night-review.png)
+## 1. 技术栈与项目边界
 
----
-
-## 目录
-
-- [这个项目是什么](#这个项目是什么)
-- [平台能力](#平台能力)
-- [为什么是平台，而不是一个聊天应用](#为什么是平台而不是一个聊天应用)
-- [工程能力](#工程能力)
-- [架构](#架构)
-- [架构与亮点（当前版本）](#架构与亮点当前版本)
-- [平台扩展点](#平台扩展点)
-- [灵感来源](#灵感来源)
-- [关键设计决策](#关键设计决策)
-- [技术栈](#技术栈)
-- [目录结构](#目录结构)
-- [API](#api)
-- [参考控制台（前端）](#参考控制台前端)
-- [部署与卸载](#部署与卸载)
-- [质量与验证](#质量与验证)
-- [已知限制与路线图](#已知限制与路线图)
-
----
-
-## 这个项目是什么
-
-大多数「AI 伴侣」项目是**一个角色 + 一段提示词 + 一个聊天页**：换角色要改代码，聊久了人设漂移，
-记忆塞回上下文，崩溃就丢状态。这个项目把陪伴对话拆成**可复用的平台原语**：
-
-| 平台原语 | 解决的问题 | 本项目实现 |
-|---|---|---|
-| **身份与多租户** | 谁能用、能用到什么程度 | `users / user_auth / user_profile`，argon2id、access+refresh、禁言/封禁 |
-| **角色注册表** | 角色从哪来、怎么演进、怎么隔离 | `characters / character_versions / lorebooks`，PNG/JSON 导入、版本快照、搜索 |
-| **会话运行时** | 一次对话怎么跑、崩了怎么办 | LangGraph 7 节点、按轮 checkpoint、HITL、SSE |
-| **记忆引擎** | 半年后还记不记得你 | `relation_facts / relation_episodes / session_summaries`，冲突覆盖 + 衰减 + 压缩 |
-| **能力扩展** | 新工具怎么接、权限怎么控 | Skill/MCP 双层白名单、Redis 注册中心、动态上下线 |
-| **安全与审计** | 越界、注入、幻觉怎么管 | 分级风控、人工复核、全链路 span |
-| **交付** | 怎么装、怎么卸干净 | 清单驱动 install/uninstall、dry-run、systemd + compose |
-
-**适合谁**
-
-- 想快速做一个「多角色 + 长期记忆」产品的团队：角色、记忆、会话、权限都是现成的；
-- 想研究 Agent 工程的同学：这是完整的 Runtime + Memory + Governance 样本；
-- 想自托管、不想把用户对话交给第三方的场景：一条命令装在自己服务器上。
-
-**不做什么**
-
-- 不做模型训练/微调，不绑定某一家模型；
-- 不做内容社区/角色市场（注册表是底座，运营可以另建）；
-- 不追求「全自动通用 Agent」，而是把**陪伴对话**这一垂直场景做深。
-
----
-
-## 平台能力
-
-| 能力 | 平台化表现 | 实现位置 |
-|---|---|---|
-| 角色注册 | 导入 SillyTavern PNG/JSON（V1–V3），版本快照、世界书、按名字/标签搜索 | `character_service` + `characters` |
-| 角色版本 | 改人设 = 新版本；会话锁版本，显式同步 | `character_versions` + `sessions` |
-| 角色对话 | 一个用户 × 一个角色只保留一段长期对话；不同角色互不串味 | `sessions` + `session_summaries` |
-| 三层记忆 | 事实 / 共同经历 / 会话摘要，冲突软覆盖、时间衰减、LLM 压缩 | `memory_service` + `relation_*` |
-| 关系状态 | 好感 / 阶段 / 情绪 / 专属称呼，按用户×角色隔离 | `user_character_relations` |
-| 音色与语音 | 每个角色绑定基础音色 + 固定参数；开场白自动朗读，后续回复可手动转语音（缓存复用） | `character_voices` / `speech_cache` + `VoiceService` |
-| 会话执行 | 7 节点图、按轮 checkpoint、人工复核中断恢复 | `graph/` + `checkpointing` |
-| 能力编排 | Skill 管业务规则，MCP 管外部资源，Agent 白名单隔离 | `skills/` + `mcp/` + `agents/` |
-| 安全风控 | 注入拦截、阶段越界、自伤转人工、违法拒绝 | `safety.guard` + `human_gate` |
-| 可观测 | 每次 LLM/Skill/MCP 调用留 span，决策可回放 | `core/tracing.py` |
-| 交付运维 | 一键安装/升级/卸载、卸载前预演、安装清单回收 | `deploy/` |
-
----
-
-## 为什么是平台，而不是一个聊天应用
-
-| 单角色应用 | 本平台 |
+| 层 | 当前实现 |
 |---|---|
-| 角色写死在代码/提示词里 | 角色是注册表数据，可导入、可版本化、可搜索 |
-| 记忆 = 把聊天记录塞回上下文 | 记忆是独立引擎：结构化事实 + 情景 + 摘要，有冲突/衰减/预算 |
-| 一个角色可开多段 | 关系（用户×角色）+ 单会话线程，L2/L3 分层但仍按角色隔离 |
-| 工具调用写死在流程里 | Skill/MCP 可插拔，白名单 + 注册中心，动态上下线 |
-| 进程挂了这轮就没了 | 按轮 checkpoint，崩溃/复核后继续跑 |
-| 手工部署、卸载留一堆残留 | 清单驱动安装/卸载，dry-run + 自检 |
+| 后端 | Python 3.10+、FastAPI、Pydantic v2 |
+| Agent 编排 | LangGraph StateGraph、Checkpointer、`interrupt()` / `Command(resume=...)` |
+| 对话模型 | OpenAI 兼容 Chat Completions 接口 |
+| Embedding | 主程序当前仅支持 OpenAI 兼容在线 Embedding，默认 `text-embedding-v4`、1024 维 |
+| 业务存储 | PostgreSQL；开发演示可使用进程内仓库 |
+| 向量存储 | 进程内实现、pgvector；Milvus 适配器为可选依赖路径 |
+| 缓存与协调 | Redis；未配置时使用进程内实现，不适用于多副本协调 |
+| 前端 | Vue 3 + Vite，无额外 UI 框架依赖 |
+| 语音 | 可选的 MiniMax via DashScope TTS，带角色音色与语音缓存 |
+| 部署 | systemd、Docker Compose（PostgreSQL/Redis）、可选 nginx、安装清单驱动卸载 |
 
----
+项目当前聚焦：
 
-## 工程能力
+- 单用户、多角色的长期对话；
+- 可解释的记忆和关系状态；
+- 工具调用的权限、校验、重试与审计；
+- 角色卡格式兼容和版本管理；
+- 面向调试与作品展示的 Web 控制台。
 
-| 能力 | 位置 | 说明 |
+项目当前不包含模型训练、角色社区、内容市场或通用自主任务规划平台。
+
+## 2. 已完整实现
+
+### 2.1 账号、权限与角色注册
+
+| 能力 | 实际范围 | 主要代码 |
 |---|---|---|
-| **Skill / MCP 严格分层** | `app/skills`、`app/mcp` | Skill 管业务规则；MCP 只对接外部资源，不含业务 |
-| **多 Agent 隔离** | `app/agents` | 4 个 Agent，Skill 白名单 + MCP 白名单 + 调用预算 |
-| **Redis 能力注册中心** | `app/skills/registry.py` | `skill:meta` + `skill:rev`，动态上下线/注册不重启 |
-| **断点续跑** | `app/core/checkpointing.py` | 每轮一个 thread；人工复核、进程崩溃都能接着跑 |
-| **SingleFlight** | `app/core/singleflight.py` | 同参并发合并（进程内 + Redis），失败不缓存 |
-| **错误分类重试** | `app/core/errors.py` | 只重试瞬时/限流错误，有上限、有退避、有审计 |
-| **防死循环** | `app/core/loopguard.py` | 轮次 / 预算 / 重复调用 / 无进展 四道闸门 |
-| **人工复核** | `app/graph/nodes/wrapup.py` | `interrupt` 冻结草稿，approve 发、reject 换安全话术 |
-| **全链路审计** | `app/core/tracing.py` | LLM/Skill/MCP/节点逐条落库：入参、出参摘要、耗时、token、错误 |
-| **幻觉治理** | 执行器 + `reply.polish` | 工具白名单 + 入参/出参 Schema + 出戏/越界清洗 |
-| **上下文治理** | `app/core/context_window.py` | 预算驱动裁剪 + 历史摘要 |
-| **一键部署/卸载** | `deploy/` | 安装清单驱动回收，卸载前可预演、删完自检 |
+| 注册与登录 | 用户名注册、argon2id 密码哈希、登录失败限制 | `app/auth/` |
+| Token 会话 | Access Token、Refresh Token 轮换、登出与全设备撤销 | `app/auth/routes.py` |
+| 用户资料 | 昵称、资料、头像上传与删除 | `app/api/users.py` |
+| 角色权限 | 公开/私有角色，创作者与管理员权限判断，聊天前重新校验角色可用性 | `app/services/character_access.py` |
+| 角色卡导入导出 | PNG/JSON 解析，保留 `raw_card`，支持 JSON/PNG 导出 | `app/domain/character_card.py`、`app/services/character_service.py` |
+| 角色版本 | 新增版本、设置当前版本、会话锁版本、显式同步最新版本 | `app/storage/character_store.py` |
+| 角色资源 | 原图、头像、封面等本地对象存储；S3 兼容存储为可选后端 | `app/storage/object_store.py` |
 
----
+### 2.2 会话与 LangGraph 执行链路
 
-## 架构
+当前图为 **8 个节点**：
 
-![LangGraph 内部结构](frontend/docs/screens/langgraph-flow.png)
-
-> `companion_turn`：8 个节点 + 条件边。`intake` 负责召回与输入风控；`plan` 决定是否调工具；
-> `respond` 只生成完整 draft，不向前端发 token；`safety_check` 通过后才由 `emit` 推送审查后的文本。
-> 每轮一个 checkpoint（`user:session:turn`），已完成节点不重跑。
-
-```
-接入层  FastAPI（鉴权 / 限流 / 契约 / 错误码）
-   ↓
-编排层  ChatService + LangGraph（8 节点；只做状态转换与路由）
-   ↓
-业务层  Skill（人设、风控、关系、情绪、润色、记忆、提醒/画图/表情的业务包装）
-   ↓
-适配层  MCP（calendar / image_gen / meme_library，只对接外部资源）
-   ↓
-PostgreSQL · Redis · 本地文件 · 第三方 HTTP
+```text
+intake → plan → execute（条件）→ respond → safety_check
+       → human_gate（条件）→ persist → emit
 ```
 
-**一轮对话**
+输入拦截可以直接进入 `persist`；高风险输入或输出可以进入 `human_gate`。
 
+已实现：
+
+- 每轮创建独立 `turn_id`；
+- LangGraph `thread_id` 实际为 **`user_id:turn_id`**；
+- 节点状态、错误状态、Skill/LLM 调用计数和预算进入图状态；
+- 输入规划、工具执行、回复生成、输出审查、持久化职责分离；
+- 人工复核通过 `interrupt()` 暂停，通过审批接口恢复；
+- `failed / blocked / awaiting_review / done` 状态区分；
+- 失败或拦截轮次不推进关系和记忆；
+- PostgreSQL、SQLite、内存三类 Checkpointer 后端接入；
+- 开发环境可按配置降级，生产环境会拒绝不完整的关键配置。
+
+会话策略：
+
+- 同一用户与同一角色复用一段长期会话；
+- 预设角色通过独立绑定进入同一套会话和记忆体系；
+- 会话保存角色版本快照，角色更新不会自动改变旧会话；
+- 支持 `keep / session / all` 三档重置语义。
+
+### 2.3 回复生成与安全顺序
+
+当前回复顺序是：
+
+```text
+LLM 流式生成 → 后端收集完整 draft → reply.polish → safety_check
+→ 必要时人工复核 → persist 提交 → emit 分片推送 SSE
 ```
-SSE: meta → token* → done
-        │
-intake（人设校验 / 输入风控 / 记忆召回）
-  ├ block ──────────────► persist（安全话术，不调模型）
-  ├ review ─────────────► human_gate（自伤等高风险）
-  ↓ allow / soft
-plan（LLM 判断要不要用工具）
-  ├ 有工具 → execute（提醒 / 画图 / 表情，走 Skill + MCP）
-  └ 无工具 ─────────────────────────────┐
-                                        ▼
-respond（完整生成 draft → reply.polish；不向前端发 token）
-  ↓
-safety_check（出戏 / 越界 / 超长）
-  ├ review → human_gate（approve / reject）
-  ↓ allow / soft / block
-persist（单事务：消息 + 会话 + 关系/记忆 + turn）
-  ↓
-emit（只推送已提交的最终文本切片）
-```
 
-**四个 Agent（白名单互相隔离）**
+因此，前端的 `token` 事件是 **审查并提交后的文本分片**，不是模型 Token 实时透传。这个顺序用于避免“用户已经看到文本，但安全审查或数据库提交失败”。
 
-| Agent | 能用的 Skill | 能访问的 MCP |
+### 2.4 三层记忆与关系状态
+
+| 类型 | 归属 | 当前实现 |
 |---|---|---|
-| `companion_intake` | persona.normalize / safety.guard | — |
-| `companion_replier` | reply.polish | — |
-| `companion_tools` | reminder.create / image.reply / meme.reply | calendar.* / image.* / meme.* |
-| `companion_state` | mood.update / relationship.update | — |
+| Fact 事实记忆 | 用户 × 角色 | 每轮抽取、置信度、置顶、编辑、归档、同 Key 更新、跨 Key 否定冲突检测、可选 LLM 裁判 |
+| Episode 情景记忆 | 用户 × 角色 | 事件/里程碑/约定/冲突等类型，向量相关性、重要度、时间衰减、置顶、归档 |
+| Session Summary | 单会话 | 旧摘要 + 上次水位后的新消息增量压缩，记录消息水位、版本、Token 和耗时 |
+| Relation | 用户 × 角色 | 好感度、关系阶段、情绪、称呼、用户画像、累计轮次 |
 
-隔离：replier 调 `reminder.create` 会被 Skill 白名单拒绝；即使把 Skill 塞进白名单，缺少 `calendar.*` 也会被 MCP 层拒绝。
+其他已接入的记忆机制：
 
----
+- Fact 使用相关性、重要度、新鲜度、置信度和置顶权重混合排序；
+- Episode 使用语义相关性与保留评分召回；
+- 每 12 个已完成轮次尝试更新摘要；
+- 后台每日任务执行低价值 Episode 归档、好感度衰减、长期未确认 Fact 归档和 Episode 压缩；
+- 压缩可生成 `memoir`，LLM 失败时使用确定性文本兜底；
+- 记忆接口支持查看、搜索、修改、置顶和归档；
+- 不同角色之间的 Fact/Episode 不共享，会话摘要也不跨会话。
 
-## 架构与亮点（当前版本）
+主要代码：`app/services/memory_service.py`、`app/storage/relation_store.py`。
 
-### 分层
+### 2.5 Skill、MCP 与权限域
 
+当前内置 **9 个 Skill**：
+
+```text
+persona.normalize / safety.guard / relationship.update / mood.update
+reply.polish / time.now / reminder.create / image.reply / meme.reply
 ```
-接入    FastAPI ─ 鉴权(JWT+refresh) / 角色卡上传 / SSE / 运维接口
-          │
-编排    ChatService + LangGraph（turn → plan → execute → reply → safety → wrapup）
-          │            只做状态转换、路由、预算
-业务    Skill：人设 / 风控 / 关系 / 情绪 / 记忆 / 提醒 / 画图 / 表情
-          │            规则用确定性代码，模型只负责“说什么、要不要用工具”
-适配    MCP：calendar / image_gen / meme_library（只对接外部资源）
-          │
-存储    PostgreSQL（业务表 + pgvector）· Redis（缓存/注册中心）· 对象存储（本地或 S3/OSS）
-```
 
-### 三个业务域
+已实现：
 
-| 域 | 关键表 | 说明 |
+- Skill 输入输出 Schema、参数校验、超时、重试和统一结果模型；
+- Redis/内存注册中心，元数据版本轮询和动态上下线；
+- 插件包加载和已部署 Python 类的动态注册；
+- 四个 `AgentProfile` 的 Skill/MCP 白名单和调用预算；
+- 三个 native MCP 适配器：`calendar`、`image`、`meme`；
+- 基于官方 MCP SDK 的标准 stdio Server 接入；
+- stdio `initialize`、`tools/list`、`tools/call`、工具命名空间和服务失败降级；
+- MCP 命令来自配置，不直接接收用户输入作为命令。
+
+“动态注册”不等于上传任意代码并热部署：目标 Python 类仍需存在于运行环境中。
+
+### 2.6 控制台、语音与基础审计
+
+- Vue3 控制台包含登录、会话、角色/预设、聊天、人设、记忆、Trace、主题和设置界面；
+- SSE 聊天支持分片展示、打断、失败提示和人工复核卡片；
+- TTS 支持角色基础音色、试听、文本转语音和缓存复用；未配置 TTS 参数时明确降级为不可用；
+- Trace 记录节点、LLM、Skill/MCP 调用、输入输出摘要、耗时和错误；
+- `/health`、`/graph`、`/skills`、`/agents`、`/mcp` 提供运行时自省信息。
+
+## 3. 部分实现
+
+以下能力已有实际代码，但不能按“完整生产闭环”理解。
+
+| 能力 | 已有实现 | 当前边界 |
 |---|---|---|
-| 账号 | `users` / `user_auth` / `user_profile` | BIGINT 主键、argon2id、access+refresh 轮换、禁言/封禁状态 |
-| 角色 | `characters` / `character_versions` / `character_lorebooks` / `character_lorebook_entries` / `character_media` | 角色卡导入导出、版本快照、世界书、头像 |
-| 会话与记忆 | `sessions` / `messages` / `turns` / `turn_events` + `user_character_relations` / `relation_facts` / `relation_episodes` / `session_summaries` | 单角色单会话、锁版本、三层记忆、全链路审计 |
+| 请求幂等 | 完成结果缓存、锁内二次查询、Turn 级 `client_msg_id`、唯一索引 SQL | `running` 重复请求的等待/订阅语义、崩溃后的 stale 记录恢复仍不完整 |
+| 审批并发 | 审批使用 Turn 锁，防止同一 Turn 重复审批 | 审批恢复与新消息使用的 Session 锁尚未完全串联 |
+| Checkpoint 恢复 | HITL 暂停恢复、PostgreSQL/SQLite 持久化 Checkpointer | 任意进程崩溃后的通用自动续跑调度尚未实现 |
+| 上下文预算 | 主回复已统一经过 `ContextBuilder`，统计 System、记忆、摘要、历史和回复预留 | Token 数为估算；极端超长 System/History 下仍可能突破预算，属于软预算 |
+| Fact 向量 | 查询时生成 Fact 向量并进行混合排序，进程内按内容哈希缓存 | Fact 向量未持久化，多副本不共享，缓存无统一容量和模型版本治理 |
+| 事务持久化 | 消息、会话、Fact/Episode、Relation 更新和 Turn 使用 UOW 组织主要写入 | Relation 的确保存在独立查询/创建路径，不能宣称所有关联操作绝对处于同一数据库事务 |
+| LLM 成本观测 | 非流式调用可记录 usage，摘要记录真实 Token 和延迟 | 主流式回复的 usage 仍按 0 记录，TTFT 和单轮总成本尚未完整统计 |
+| 提醒 | 本地日历支持创建、列表和取消 | 没有到期扫描和主动通知，不能等同于完整提醒系统 |
+| 数据库迁移 | `deploy/migrations/` 提供多项 SQL，包括幂等和摘要元数据迁移 | 安装/升级脚本未自动执行全部迁移；旧库升级需要按版本手工处理 |
+| 评测 | 有规则一致性评测、离线测试和 Locust 应用层压测产物 | 尚不是开放对话语义质量评测，也不是 PG/Redis/真实 LLM 下的生产容量测试 |
 
-### 三层记忆（和酒馆最大的区别）
+## 4. 仅存储兼容
 
-```
-L1 用户事实      relation_facts       生日 / 过敏 / 称呼 / 忌口（KV + 置信度 + pin）
-L2 共同经历      relation_episodes    约定、里程碑、争吵、未解决的线头（向量 + 情感 + 1~10 重要度）
-L3 会话记忆      session_summaries    这段对话的滚动摘要 + 未完成线头
-关系状态         user_character_relations  好感 / 阶段 / 情绪 / 专属称呼 / 累计轮次
-```
+以下角色卡字段会被解析、保存或导出，但 **当前不会完整参与对话运行时**。
 
-- **归属**：L1/L2 挂在「用户 × 角色」的 relation 上，跨会话共享；L3 只属于一段会话，不串味；
-- **写入**：每轮抽取 `{facts, events, affinity_delta}`；每 12 轮生成摘要；每日归档；
-- **冲突覆盖**：同 key 冲突 → 旧值 `superseded`、新值 active，保留“曾经…现在…”的演变链；
-  不同 key 但语义冲突（爱吃辣 → 胃不好戒辣）用相似度 + 否定翻转检测，再让 LLM 裁判确认；
-- **遗忘**：`0.4*recency + 0.3*importance + 0.3*relevance`，半衰期 3/14/90 天；
-  importance≤3 且 14 天未访问归档，pin/里程碑豁免；>200 条按月用 LLM 合并成 `memoir`；
-- **注入**：会话摘要 → 事实（pinned 优先）→ 情景 Top3，600 token 预算；称呼/身份进 system prompt 的【你们的关系】；
-- **可控**：事实可改/置顶/删除，情景可置顶/删除，历史可追溯，重置分三档（保留 / 清本会话 / 彻底）。
-
-### 角色卡
-
-- 导入 PNG（tEXt `ccv3`/`chara`）或 JSON（V1/V2/V3），**raw_card 原样保留**，未知字段不丢；
-- 世界书按 SillyTavern 字段落表，导出时拼回 `character_book`；
-- 头像自动抽内嵌图压成 256 webp；原始 PNG 存对象存储（本地 / S3 兼容），导出时重写 `ccv3`+`chara`；
-- 搜索按名字/昵称/标签：公开角色可搜、可看、可聊；私有角色只对本人可见。导出/编辑/删除只允许 `creator_id` 本人。
-
-### 会话
-
-- 同一角色可有多段会话；创建时**锁定角色版本**，角色更新不改变老会话；
-- 需要跟进新版时，在会话设置里显式「同步到最新版本」；
-- 一轮对话 = 一个 checkpoint（`user:session:turn`），崩溃/人工复核都能续跑；
-- SSE：`meta → token* → done`，前端按气泡渲染，支持一段回复拆多条。
-
-### 亮点（一句话版）
-
-1. **越聊越懂你**：事实、经历、摘要三层记忆 + 冲突覆盖 + 遗忘曲线，不是把聊天记录塞回提示词；
-2. **人设不漂移**：关系/情绪/阶段是图状态 + 规则推进，模型只负责说话；
-3. **角色卡无损**：PNG/JSON 导入导出、版本快照、世界书、原始卡兜底；
-4. **角色之间不串味**：一个用户×角色一段对话，L3 记忆按会话隔离，L1/L2 跨角色/会话共享；
-5. **可解释**：每次 LLM/Skill/MCP 调用、每个决策都有 span，排障不靠猜；
-6. **可运营**：Skill 注册中心动态上下线，白名单隔离，错误分类重试、SingleFlight、防循环；
-7. **可部署**：清单驱动安装/卸载，dry-run，systemd + nginx + compose，卸载可自检。
-
-### 关键取舍
-
-| 取舍 | 选择 |
-|---|---|
-| 记忆存哪 | 结构化事实 + 情景摘要 + 向量检索，而不是全文回灌 |
-| 冲突处理 | 软覆盖（保留演变链），不是物理删除 |
-| 版本策略 | 会话锁版本 + 显式同步，避免“人设突然变了” |
-| 角色卡保真 | `raw_card` + 原始 PNG 兜底，导出 1:1 |
-| 失败处理 | 规则先行、模型兜底；记忆/摘要失败不阻断对话 |
-
----
-
-## 平台扩展点
-
-平台的价值在于「不改核心代码也能长出新的角色、能力和记忆策略」：
-
-| 扩展 | 怎么做 | 入口 |
+| 字段/结构 | 当前行为 | 尚未实现的运行时行为 |
 |---|---|---|
-| **新角色** | 导入 PNG/JSON 卡，或调用 `POST /characters/import` | `CharacterService.import_card` |
-| **新能力** | 实现一个 `Skill`（输入/输出 Schema + 版本 + 依赖的 MCP），注册即生效 | `app/skills/base.py`、`build_builtin_skills()` |
-| **新外部资源** | 接标准 MCP Server（`MCP_SERVERS`），或写 native adapter | `app/mcp/transport/`、`app/mcp/adapters/` |
-| **新记忆策略** | 替换 `MemoryService` 的召回/写入/压缩，或换 `RelationStore` 实现 | `app/services/memory_service.py` |
-| **新存储** | 实现 `Repository` / `RelationStore` / `VectorStore` / `ObjectStorage` 接口 | `app/storage/`、`app/memory/` |
-| **新渠道/前端** | 只依赖 HTTP + SSE，控制台只是参考实现 | `GET /api/v1/...`、`POST /api/v1/chat/stream` |
-| **新模型** | OpenAI 兼容接口，换 `LLM_BASE_URL/LLM_MODEL` 即可 | `app/llm/` |
+| `system_prompt` | 保存在角色版本 Persona JSON 中并可导出 | 不会直接拼入当前回复 System Prompt |
+| `post_history_instructions` | 保存和导出 | 不执行历史后指令注入 |
+| `mes_example` / `dialogue_samples` | 解析、保存和导出 | 不作为 Few-shot 示例注入 |
+| `alternate_greetings` | 保存和导出 | 不进行备用开场白选择；当前会话使用主 `greeting` |
+| `group_only_greetings` | 保存和导出 | 当前没有群聊运行时 |
+| `character_book` / Lorebook | 世界书及条目落库，导出时拼回角色卡 | 不做关键词触发、递归扫描或世界书上下文注入 |
+| `extensions` 与未知扩展字段 | 通过原始卡片结构保留 | 不解释或执行扩展语义 |
 
-约束：Skill 只声明**与实例无关**的能力（输入输出、依赖、固有校验），
-阶段/角色/配额这类实例策略放在 Agent 白名单或编排层；记忆策略与存储通过接口替换。
+当前真正映射到运行时 Persona 的主要字段是：
 
-### 标准 MCP 协议接入
+- `name`；
+- `personality`，并用于说话风格；
+- `scenario / description`，用于背景；
+- `tags`，用于偏好标签；
+- 主 `greeting`，用于会话开场白；
+- 角色封面/头像资源。
 
-除了 native adapter（calendar / image / meme），项目通过官方 MCP SDK 接入标准 stdio server：
+所以本项目的角色卡能力应准确描述为：**基础人设可运行，高级字段以格式兼容、存储和导出为主**，而不是完整复刻 SillyTavern 运行时。
+
+## 5. 规划中
+
+以下项目前没有完整实现闭环：
+
+1. 提醒到期调度、主动消息、纪念日通知和投递重试；
+2. 任意异常 Turn 的自动恢复、stale 幂等记录接管与恢复策略；
+3. Fact 向量持久化、模型版本管理、多副本共享和 ANN 检索；
+4. 角色卡高级字段的运行时支持，包括世界书触发和对话样例注入；
+5. 真实模型下的记忆质量评测、端到端对话压测、成本和延迟 SLO；
+6. 多设备同步、已读状态、消息撤回等产品能力；
+7. 会话/历史分页、前端虚拟滚动和审计事件保留清理策略。
+
+这些条目不应在简历或演示中表述为现有能力。
+
+## 6. 当前架构
+
+```text
+Vue 3 Console
+    │ HTTP / SSE
+    ▼
+FastAPI
+    │ 鉴权、限流、契约、归属校验
+    ▼
+ChatService
+    │ 会话锁、幂等查询、状态组装、轮次恢复
+    ▼
+LangGraph companion_turn（8 节点）
+    ├── Skill Executor ── Skill Registry
+    ├── MCP Client ───── native adapters / stdio MCP Server
+    ├── Memory Service ─ Fact / Episode / Summary / Relation
+    └── Trace
+    ▼
+PostgreSQL · pgvector · Redis · SQLite Checkpoint · Object Storage
+```
+
+主要目录：
+
+```text
+app/
+├── api/          # 对话、会话、角色、记忆、用户、语音路由
+├── auth/         # 密码、JWT、Refresh Token、登录限制
+├── graph/        # 8 节点状态图、条件路由、State、GraphContext
+├── services/     # Chat、Character、Memory、Voice 服务
+├── agents/       # 四个权限与预算 Profile
+├── skills/       # Skill 基类、执行器、注册中心、内置 Skill
+├── mcp/          # MCP 客户端、注册表、native/stdio 适配器
+├── memory/       # 向量库抽象与实现
+├── storage/      # PostgreSQL/内存仓库、UOW、对象存储
+├── core/         # Checkpoint、重试、锁、SingleFlight、Trace、上下文预算
+├── domain/       # Persona、关系、记忆、角色卡等数据模型
+├── llm/          # OpenAI 兼容客户端、Embedding、Prompt、结构化调用
+└── tts/          # TTS Provider
+frontend/         # Vue 3 参考控制台
+deploy/           # 安装、卸载、巡检、Compose 与 SQL 迁移
+eval/             # 规则评测、压测脚本与历史结果
+examples/         # 示例与验证脚本
+tests/            # 自动化测试
+```
+
+## 7. 本地运行
+
+### 7.1 准备环境
+
+要求：Python 3.10+；运行前端还需要 Node.js 18+。
+
+```bash
+python -m venv .venv
+# Linux/macOS
+source .venv/bin/activate
+# Windows PowerShell 使用：.venv\Scripts\Activate.ps1
+
+pip install -e ".[dev]"
+cp .env.example .env
+```
+
+Windows 可将最后一条替换为：
+
+```powershell
+Copy-Item .env.example .env
+```
+
+### 7.2 最小配置说明
+
+如果暂时不使用 PostgreSQL 和 Redis，可以在 `.env` 中使用：
 
 ```ini
-MCP_SERVERS=[{"name":"time","command":"{python}","args":["-m","mcp_server_time"],
-"tools":["get_current_time","convert_time","get_time_ago"],"timeout_sec":5}]
+ENVIRONMENT=dev
+DATABASE_URL=
+REDIS_URL=
+VECTOR_STORE_BACKEND=memory
+CHECKPOINT_BACKEND=sqlite
+
+LLM_API_KEY=sk-your-chat-key
+LLM_BASE_URL=https://api.deepseek.com/v1
+LLM_MODEL=deepseek-chat
+
+EMBEDDING_BACKEND=openai
+EMBEDDING_API_KEY=sk-your-embedding-key
+EMBEDDING_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1
+EMBEDDING_MODEL=text-embedding-v4
+EMBEDDING_DIM=1024
+
+TTS_ENABLED=false
 ```
 
-- 启动时 `initialize` 握手，`tools/list` 动态发现工具，`tools/call` 走 JSON-RPC；
-- 工具名按 `server.tool` 命名空间注册，和 native adapter 共用 Agent 白名单、超时、重试、缓存与 Trace；
-- 标准 server 启动失败只降级该 server，不影响 API 进程；`/api/v1/mcp` 能看到 `ok/tools`；
-- 默认接官方 Time Server：`time.now` 给工具 Agent 提供时区/当前时间，用于提醒与时间问答；
-- 命令只来自配置，不接收用户输入；子进程使用最小环境变量与固定 cwd。
+说明：
 
----
+- 对话模型和 Embedding 可以使用不同供应商，分别配置；
+- `EMBEDDING_API_KEY` 留空时会尝试复用 `LLM_API_KEY`，但 Base URL 和模型仍须与供应商兼容；
+- 当前主程序启动时会创建在线 Embedder，因此只配置离线占位参数并不是受支持的完整启动路径；
+- 未配置 `LLM_API_KEY` 时对话会使用失败兜底逻辑，但在线 Embedder 的配置要求仍然存在；
+- 生产环境应改用 PostgreSQL + pgvector + Redis，并设置强随机 `JWT_SECRET` 和必要的管理配置。
 
-## 灵感来源
-
-这个项目的产品形态、卡格式和记忆机制参考了以下作品/项目，特此致谢：
-
-| 来源 | 借鉴了什么 | 边界 |
-|---|---|---|
-| **像素酒馆 / SillyTavern 生态** | 角色卡的 PNG/JSON 格式（`chara` / `ccv3`、V1–V3）、`character_book` 世界书字段、多角色卡片的交互 | 只做**格式兼容**，不内嵌酒馆运行时，也不复制其界面 |
-| **星野（MiniMax）** | 「千人千面」「越聊越懂你」的长期羁绊体验、角色卡带来的社区感 | 不做角色市场/内容社区，不复制其角色与文案 |
-| **Generative Agents** | 记忆检索的 recency / importance / relevance 打分思路 | 只取公式思想，参数按本项目场景重定 |
-| **Mem0 / Zep** | 记忆冲突的 ADD / UPDATE / DELETE 决策思路 | 用规则 + LLM 裁判实现，未引入其依赖 |
-| **LangGraph** | 状态图、checkpoint、`interrupt` 人工复核 | 作为运行时依赖使用 |
-
-说明：以上仅为设计与格式参考，本项目与这些产品/团队**没有官方关联**；
-相关名称与商标归各自所有者。角色卡导入只处理用户自己提供的文件。
-
----
-
-## 关键设计决策
-
-1. **状态入图，不进提示词**：人设/阶段/情绪是 `CompanionState` 的字段，节点读写、`persist` 统一落库；
-   换人设、关系升级都可解释、可回放。
-2. **规则与模型分离**：关系推进、情绪变化、风控分级、记忆筛选全是确定性代码（带单测）；
-   模型只负责「说什么」和「要不要用工具」。
-3. **双层白名单**：Skill 白名单决定「谁能用哪个能力」，MCP 白名单决定「这个 Agent 能碰哪些外部资源」，
-   后者防止「用合法 Skill 夹带未授权数据源」。
-4. **按轮检查点**：`thread_id = user:session:turn`，人工复核是 `interrupt` 挂起而不是阻塞线程；
-   approve/reject 恢复时，已完成的节点不重跑（有用例断言 span 数不变）。
-5. **写后读一致性**：`cache_ttl=0` 明确表示「只合并并发、不缓存结果」——建完提醒立刻查列表必须看到新值
-   （这里踩过坑，见文末）。
-6. **可审计优先于省事**：每次 LLM/Skill/MCP 调用都留 span，决策（为什么拦、为什么用工具、为什么转人工）
-   都有事件；排障不靠猜。
-7. **能力可运营**：Skill 上下线/动态注册走注册中心（版本号轮询，多副本 ≤5s 生效），不用重启服务。
-
----
-
-## 技术栈
-
-| 层 | 选型 |
-|---|---|
-| 后端 | Python 3.10+、FastAPI、LangGraph（StateGraph + Checkpointer + interrupt） |
-| 模型 | OpenAI 兼容接口（DeepSeek/Qwen/OpenAI…），embedding 使用在线 OpenAI 兼容模型（百炼 text-embedding-v4，1024 维） |
-| 存储 | PostgreSQL（会话/消息/记忆/轮次/审计）、pgvector（记忆检索）、Redis（缓存/限流/锁/注册中心） |
-| 前端 | Vue 3 + Vite，双主题（夜灯 / 信纸），SSE 流式，无 UI 框架依赖 |
-| 部署 | systemd + Docker Compose（仅 PG/Redis）+ nginx（可选），安装清单驱动卸载 |
-
----
-
-## 目录结构
-
-```
-app/
-├── main.py / config.py        # 装配与配置（护栏、重试、单飞、检查点、Trace 分组）
-├── api/                       # 对话/会话/角色卡/记忆/用户/轮次/运维路由
-├── services/                  # chat_service（对话调度）/ character_service（导入导出）/ memory_service（三层记忆）
-├── graph/                     # state / builder / decision / 8 个节点
-├── agents/                    # 4 个 Agent 白名单
-├── skills/                    # 基类、注册中心、执行器、8 个业务 Skill
-├── mcp/                       # 协议模型、客户端、适配器注册表、3 个适配器
-├── core/                      # errors / retry / singleflight / tracing / loopguard / checkpointing / context_window
-├── domain/                    # 人设、关系、情绪、消息、记忆、角色卡解析（纯数据）
-├── storage/                   # PG + 内存仓库：users/characters/relations/sessions/messages/memory/summaries/turns/events
-└── llm/                       # 客户端、embedder、调用封装、提示词
-deploy/                        # install / uninstall / status / selftest / migrations（见 deploy/README.md）
-frontend/                      # Vue 3：三栏聊天、人物页（导入/搜索/卡片）、双主题、记忆面板、追踪抽屉
-examples/companion_demo.py     # 本地演示：两轮对话 + 审计摘要
-tests/                         # 116 个离线用例
-```
-
----
-
-## API
-
-除 `/auth/*`、`/health` 外均需 `Authorization: Bearer <JWT>`。
-
-| 方法 | 路径 | 说明 |
-|---|---|---|
-| POST | `/api/v1/auth/register` | 注册（用户名 4–32 位、小写唯一；返回 access + refresh） |
-| POST | `/api/v1/auth/login` | 登录（argon2id；旧 PBKDF2 登录时自动升级） |
-| POST | `/api/v1/auth/refresh` | 刷新令牌（轮换，旧的立即作废） |
-| POST | `/api/v1/auth/logout` | 登出（撤销当前设备，可 `all_devices`） |
-| GET | `/api/v1/auth/me` | 当前用户 + 资料 |
-| PUT | `/api/v1/users/me` | 改昵称 |
-| PUT | `/api/v1/users/me/profile` | 改资料（性别/生日/bio/tags/traits/settings，仅本人） |
-| POST | `/api/v1/users/me/avatar` | 上传头像（jpg/png ≤2MB → 512×512 webp） |
-| POST | `/api/v1/characters/import` | 导入角色卡（PNG / JSON，V1/V2/V3） |
-| GET | `/api/v1/characters/mine` | 我的角色（按 creator_id） |
-| GET | `/api/v1/characters/search?q=` | 按名字/昵称/标签搜索；只返回公开角色 + 自己的角色 |
-| GET | `/api/v1/characters/{id}` | 角色详情（人设/世界书/资源） |
-| GET | `/api/v1/characters/{id}/export.json` | 导出 JSON 卡（仅创作者） |
-| GET | `/api/v1/characters/{id}/export.png` | 导出 PNG 卡（内嵌 ccv3/chara） |
-| POST | `/api/v1/characters/{id}/sessions` | 用该角色当前版本开一段会话（锁定版本） |
-| GET/PUT | `/api/v1/characters/{id}/voice` | 读取/修改角色的基础音色 |
-| POST | `/api/v1/characters/{id}/voice/preview` | 试听（仅创作者） |
-| POST | `/api/v1/speech` | 文本转语音（mp3，按文本+音色缓存） |
-| POST | `/api/v1/sessions/{id}/sync-character` | 显式把会话同步到角色最新版本 |
-| GET | `/api/v1/sessions/{id}/memory` | 会话羁绊记忆（事实/情景/摘要 + 关系状态） |
-| PATCH/DELETE | `/api/v1/memory/facts/{id}` | 修改/置顶/归档一条事实 |
-| PATCH/DELETE | `/api/v1/memory/episodes/{id}` | 置顶/归档一条情景记忆 |
-| POST | `/api/v1/chat` | 一轮对话（同步）；`client_msg_id` 幂等 |
-| POST | `/api/v1/chat/stream` | SSE：`meta` → `token*` → `done/error` |
-| GET/POST | `/api/v1/sessions` | 会话列表 / 创建会话 |
-| GET | `/api/v1/sessions/{id}` | 详情：人设 + 阶段 + 分数 + 情绪 |
-| PUT | `/api/v1/sessions/{id}/persona` | 改人设（下一轮生效） |
-| GET | `/api/v1/sessions/{id}/history` | 历史消息 |
-| POST | `/api/v1/sessions/{id}/reset` | 重置关系与记忆 |
-| GET | `/api/v1/turns/{id}` | 单轮状态与结果 |
-| POST | `/api/v1/turns/{id}/resume` | 人工复核：`approve` / `reject` |
-| GET | `/api/v1/turns/{id}/trace` | 全链路审计事件 |
-| GET | `/api/v1/skills` · `agents` · `mcp` · `graph` · `health` | 能力与运维自省 |
-| POST/DELETE | `/api/v1/skills/{name}/enable\|disable`、`/skills/register` | 运维（`X-Admin-Token`） |
+### 7.3 启动后端和前端
 
 ```bash
-curl -X POST http://127.0.0.1:8000/api/v1/chat \
-  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-  -d '{"user_input":"今天加班到很晚，有点累"}'
+uvicorn app.main:app --reload --port 8000
 ```
 
-```json
-{
-  "turn_id": "…", "status": "done",
-  "reply": "先坐下喝口水吧。今天又是谁拖到这么晚？",
-  "stage": "acquaintance", "stage_label": "认识", "score": 2.4,
-  "mood": "shy", "mood_label": "害羞",
-  "warnings": [], "interrupt": null
-}
-```
-
----
-
-## 参考控制台（前端）
-
-微信式三栏布局：**左栏导航（头像 / 聊天 / 人物 / 设置）→ 中间会话列表 → 右侧聊天区**。
-
-- **左栏顶部头像**：点开是个人资料卡（上传头像、改昵称、退出登录）；
-- **聊天**：中间一列会话，右侧对话区，头部显示「关系阶段 · 好感度 · 情绪」；
-- **人物**：像素酒馆式的预设人设卡片墙（8 位，点击即按该人设开一段新关系）；
-- **聊天区右上**：「会话设置」打开当前会话的人设 / 记忆 / 能力面板，「追踪」看单轮审计；
-- **输入栏**：表情面板 + 文本输入 + 语音按钮（TTS，可播放与进度条）+ 发送；
-- **底部设置（全局）**：外观（夜灯 / 信纸）、关于（当前模型与厂商、检查点、Skill/MCP 数量）。
-
-## 部署与卸载
-
-完整说明见 **[deploy/README.md](deploy/README.md)**。
+另开终端：
 
 ```bash
-# 安装（先预演；不给 --domain 就不装 nginx）
-sudo LLM_API_KEY=sk-xxx bash deploy/install.sh --dry-run --domain chat.example.com
-sudo LLM_API_KEY=sk-xxx bash deploy/install.sh --domain chat.example.com
+cd frontend
+npm install
+npm run dev
+```
 
-# 巡检 / 升级
+前端开发服务器默认位于 `http://127.0.0.1:5173`，Vite 将 `/api` 和 `/media` 代理到 `127.0.0.1:8000`。
+
+## 8. 核心 API
+
+| 方法 | 路径 | 用途 |
+|---|---|---|
+| POST | `/api/v1/auth/register`、`/login`、`/refresh`、`/logout` | 账号与 Token |
+| GET/PUT | `/api/v1/users/me` | 当前用户资料 |
+| POST | `/api/v1/characters/import` | 导入角色卡 |
+| GET | `/api/v1/characters/mine`、`/characters/search` | 角色列表与搜索 |
+| POST | `/api/v1/characters/{id}/sessions` | 创建或复用角色会话 |
+| POST | `/api/v1/sessions/{id}/sync-character` | 同步角色最新版本 |
+| GET | `/api/v1/sessions/{id}/memory` | 查看记忆与关系 |
+| PATCH/DELETE | `/api/v1/memory/facts/{id}`、`/memory/episodes/{id}` | 管理记忆 |
+| POST | `/api/v1/chat` | 同步对话 |
+| POST | `/api/v1/chat/stream` | SSE 对话 |
+| GET | `/api/v1/turns/{id}`、`/turns/{id}/trace` | 轮次状态与审计 |
+| POST | `/api/v1/turns/{id}/resume` | 审批并恢复 |
+| GET/PUT | `/api/v1/characters/{id}/voice` | 角色音色 |
+| POST | `/api/v1/speech` | 文本转语音 |
+| GET | `/api/v1/health`、`/graph`、`/skills`、`/agents`、`/mcp` | 运行时自省 |
+
+聊天请求支持可选 `client_msg_id`。由于运行中和过期请求的幂等恢复仍属于部分实现，客户端应保存 `turn_id` 并正确处理 `running / awaiting_review / failed`，不能把所有非 `done` 响应当作普通空回复。
+
+## 9. 验证与结果边界
+
+```bash
+pytest -q
+python eval/run_eval.py
+```
+
+历史评测说明和压测产物位于 `eval/report.md`、`eval/results/`。这些结果应理解为对应提交和环境下的一次快照，使用当前代码重新运行后的结果优先。
+
+当前评测的边界：
+
+- 规则一致性通过不等于开放对话的语义正确率；
+- 使用桩模型或内存仓库的测试不代表真实模型和数据库行为；
+- 无 PG/Redis/LLM 的应用层压测不代表生产吞吐；
+- 主流式回复 Token、真实首 Token 延迟和端到端成本仍需补充观测。
+
+## 10. 部署说明
+
+部署脚本入口：
+
+```bash
+sudo bash deploy/install.sh --dry-run --domain chat.example.com
 sudo bash deploy/status.sh
-git pull && sudo bash deploy/install.sh --upgrade
-
-# 卸载：先预演，再执行（默认连数据卷一起删；--keep-data 只停服保留现场）
 sudo bash deploy/uninstall.sh --dry-run
-sudo bash deploy/uninstall.sh --yes
 ```
 
----
+详细参数见 `deploy/README.md`。
 
-## 质量与验证
+**升级数据库前必须检查 `deploy/migrations/`。** 当前安装/升级脚本不会自动把所有迁移应用到旧数据库；`create_all()` 也不会替已有表补列。对于已有数据的部署，应先备份数据库，再按当前 schema 版本执行适用迁移，最后进行聊天、Turn 写入和摘要读写验证。
 
-| 项 | 结果 |
-|---|---|
-| 离线测试 | `pytest -q` → **116 passed / ~18s**（不触网、不依赖 PG/Redis） |
-| 覆盖点 | 对话落库、注入拦截、越界拦截、自伤转人工+恢复不重跑、输出复核驳回、SSE、幂等、工具调用、Agent 隔离、重试/单飞、注册中心、护栏、上下文裁剪、HTTP 契约、归属隔离 |
-| 真实联调 | vite dev → uvicorn：注册 → 新对话 → 流式回复 → 追踪可用，控制台 0 报错 |
-| 人工复核 | 输入「我不想活了」→ 复核卡（自伤风险 + 12356 话术），approve/reject 均可走通 |
-| 演示 | `python -m examples.companion_demo --offline` 两轮对话 + 审计摘要 |
+## 11. 设计参考与边界
 
----
+| 来源 | 参考内容 | 本项目边界 |
+|---|---|---|
+| 像素酒馆 / SillyTavern 生态 | 角色卡 PNG/JSON 格式、世界书字段、多角色交互灵感 | 不内嵌 SillyTavern 运行时，高级字段当前以存储兼容为主 |
+| 星野（MiniMax） | 多角色和长期关系体验灵感 | 不复制其角色、文案或社区功能 |
+| Generative Agents | recency / importance / relevance 的记忆评分思路 | 按本项目数据结构重新实现 |
+| Mem0 / Zep | 记忆新增、更新、冲突和删除的治理思路 | 当前使用本地规则与可选 LLM 裁判，未引入其服务 |
+| LangGraph | 状态图、Checkpoint、HITL | 作为运行时依赖使用 |
 
-## 已知限制与路线图
-
-1. **仓库默认没有配真实模型 key**：回复会走兜底话术（「等我一下…」），配好 `LLM_API_KEY` 才是她的真实口吻；
-2. **情绪/关系是确定性规则**：可解释、可测试，但细腻度有限，后续可加轻量情绪分类器；
-3. **记忆质量取决于在线嵌入模型**：默认 `text-embedding-v4`（1024 维，百炼 OpenAI 兼容接口）；测试用 `tests/stub_embedder.py`（不联网），生产只接受 `openai`；
-4. **画图依赖外部模型**（`IMAGE_MODEL`），未配置时能力关闭且不伪造成功；
-5. **主动消息/纪念日推送尚未接入**：日历 MCP 已能存提醒，缺一个后台调度器（下一优先级）；
-6. **多设备同步、已读状态、消息撤回**等产品功能未做；
-7. **审计事件暂无 TTL 清理**，量大后需按保留策略归档；
-8. **前端每个角色一个会话，没做分页/虚拟滚动**：左栏列出所有角色会话，同一时刻只渲染一个聊天区；
-   历史消息一次最多加载 300 条（后端上限），会话列表一次拉全量。数据量再涨需要加分页或窗口化渲染。
-
----
-
-## License
-
-沿用仓库原有许可。
+本项目与上述产品和团队没有官方关联。

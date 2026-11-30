@@ -140,7 +140,3 @@ class TurnStatus:
     DONE = "done"
     BLOCKED = "blocked"
     FAILED = "failed"
-
-
-#: 记忆分类（伴侣场景）
-MEMORY_CATEGORIES = ("fact", "preference", "event", "anniversary", "story")

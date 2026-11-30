@@ -1,8 +1,7 @@
-﻿"""标准 MCP Server（stdio）协议接入测试。"""
+"""标准 MCP Server（stdio）协议接入测试。"""
 from __future__ import annotations
 
 import sys
-from types import SimpleNamespace
 
 import pytest
 
@@ -72,7 +71,6 @@ async def test_time_skill_calls_standard_mcp():
 @pytest.mark.asyncio
 async def test_registry_can_start_standard_time_server():
     import json
-    import sys
 
     from app.mcp.registry import build_default_registry
     from tests.conftest import make_settings

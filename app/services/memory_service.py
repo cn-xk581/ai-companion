@@ -56,10 +56,6 @@ def _cosine(a: list[float], b: list[float]) -> float:
     return dot / (na * nb) if na and nb else 0.0
 
 
-_FACT_CATEGORIES = {"fact", "preference", "anniversary", "profile", "taboo", "social"}
-_EVENT_CATEGORIES = {"event", "story"}
-
-
 class MemoryService:
     def __init__(self, ctx, store: RelationStore) -> None:
         self.ctx = ctx
@@ -73,9 +69,6 @@ class MemoryService:
         if session is None or session.user_id != user_id or not session.character_id:
             return None
         return await self.store.ensure_relation(user_id, session.character_id)
-
-    async def relation_for_character(self, user_id: int, character_id: int):
-        return await self.store.ensure_relation(user_id, character_id)
 
     async def session_summary(self, user_id: int, session_id: str) -> str:
         summary = await self.store.get_summary(session_id)
@@ -281,48 +274,6 @@ class MemoryService:
                 )
 
     # ---------------- 写入 ----------------
-
-    async def remember_from_items(
-        self, user_id: int, session_id: str, items: list[dict[str, Any]]
-    ) -> dict[str, int]:
-        relation = await self.relation_for_session(user_id, session_id)
-        if relation is None or not items:
-            return {"facts": 0, "episodes": 0, "skipped": len(items or [])}
-        facts: list[dict[str, Any]] = []
-        episodes: list[dict[str, Any]] = []
-        for item in items:
-            content = str(item.get("content") or "").strip()
-            if len(content) < 2:
-                continue
-            category = str(item.get("category") or "fact")
-            importance = float(item.get("importance", 0.5))
-            if category in _FACT_CATEGORIES:
-                facts.append(
-                    {
-                        "category": category if category in ("profile", "preference", "social", "taboo") else "profile",
-                        "key": content[:40],
-                        "value": content,
-                        "confidence": 0.55 + 0.45 * max(0.0, min(importance, 1.0)),
-                    }
-                )
-            elif category in _EVENT_CATEGORIES:
-                episodes.append(
-                    {
-                        "kind": "event",
-                        "summary": content,
-                        "importance": max(1, min(10, round(importance * 10) or 3)),
-                        "emotion_tag": "",
-                    }
-                )
-            else:
-                episodes.append(
-                    {
-                        "kind": "thread",
-                        "summary": content,
-                        "importance": max(1, min(10, round(importance * 10) or 3)),
-                    }
-                )
-        return await self.remember(relation.id, session_id, facts=facts, episodes=episodes)
 
     async def remember(
         self,

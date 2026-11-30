@@ -19,8 +19,6 @@ export const auth = reactive({
   user: getStoredUser(),
 })
 
-export const isAuthed = () => !!auth.token
-
 function persist(res) {
   auth.token = res.access_token
   auth.user = res.user || null

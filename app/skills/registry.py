@@ -272,7 +272,8 @@ class SkillRegistry:
         meta.updated_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
         await self._store.put(meta)
         await self.force_refresh()
-        self._instances.pop(name, None) if not enabled else None
+        if not enabled:
+            self._instances.pop(name, None)
         logger.info("[skills] %s 已%s", name, "上线" if enabled else "下线")
         return meta
 

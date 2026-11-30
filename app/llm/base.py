@@ -1,4 +1,4 @@
-"""LLM / 多模态模型层抽象：对话、工具调用、embedding、文生图。"""
+"""LLM 层抽象：对话与流式输出。"""
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
@@ -19,13 +19,6 @@ class LLMResult:
     finish_reason: str = "stop"
     usage: dict = field(default_factory=dict)
     raw: Any = None
-
-
-@dataclass
-class ImageResult:
-    url: str | None = None
-    b64: str | None = None
-    error: str | None = None
 
 
 class LLMClient(ABC):
@@ -50,6 +43,3 @@ class LLMClient(ABC):
     ) -> AsyncIterator[str]:
         """流式生成：产出文本增量。"""
         ...  # pragma: no cover
-
-    @abstractmethod
-    async def generate_image(self, prompt: str, style: str | None = None) -> ImageResult: ...
